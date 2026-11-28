@@ -17,7 +17,8 @@ public sealed class AppServices : IDisposable
     public NavigationService Navigation { get; }
     public IPlaybackService Playback { get; }
     public IDialogService Dialogs { get; }
-    public IPFSService Ipfs { get; }
+    public LibraryService Libraries { get; }
+    public RepositoryService Repository { get; }
     public SubscriptionService Subscriptions { get; }
     public HomeViewModel Home { get; }
 
@@ -28,34 +29,37 @@ public sealed class AppServices : IDisposable
         Navigation = new NavigationService();
         Playback = new VlcPlaybackService();
         Dialogs = new DialogService(owner);
-        Ipfs = new IPFSService();
+        //库管理器负责老库迁移与按库懒创建 IPFSService；仓库维护全库共享
+        Libraries = new LibraryService();
+        Repository = new RepositoryService(Libraries);
         //状态与日志服务：所有更新封送到 UI 线程，页面直接绑定它
         statusLog = new StatusLogService(action => Dispatcher.UIThread.Post(action));
 
-        Subscriptions = new SubscriptionService(statusLog.Append, action => Dispatcher.UIThread.Post(action), Ipfs);
+        Subscriptions = new SubscriptionService(statusLog.Append, action => Dispatcher.UIThread.Post(action), Libraries, Repository);
         updateScheduler = new SubscriptionUpdateScheduler(Subscriptions, statusLog);
 
-        //后台 IPNS 发布完成后把结果写到页面状态行（StatusLogService 内部会封送到 UI 线程）
-        Ipfs.IpnsPublished += OnIpnsPublished;
+        //任一库的后台 IPNS 发布完成后把结果写到页面状态行（StatusLogService 内部会封送到 UI 线程）
+        Libraries.IpnsPublished += OnIpnsPublished;
 
         AppLog.Message += statusLog.Append;
         //页面共享依赖只创建一次，页面构造函数因此只声明自己特有的依赖
         pageContext = new PageContext(statusLog, Dialogs);
 
-        Home = new HomeViewModel(pageContext, Ipfs, Subscriptions, Navigation, CreateDetail);
+        Home = new HomeViewModel(pageContext, Libraries, Repository, Subscriptions, Navigation, CreateDetail);
     }
 
     /// <summary>创建专辑详情页</summary>
     public DetailViewModel CreateDetail(Album album) => new(pageContext, album, Playback);
 
     /// <summary>创建设置页</summary>
-    public SettingsViewModel CreateSettings() => new(pageContext, Ipfs, Subscriptions, updateScheduler);
+    public SettingsViewModel CreateSettings() => new(pageContext, Libraries, Repository, Subscriptions, updateScheduler);
 
     /// <summary>后台发布结束：成功与失败都只更新状态栏，不打断当前页面操作</summary>
-    void OnIpnsPublished(object? sender, IpnsPublishResult result)
+    void OnIpnsPublished(object? sender, IpnsPublishedEventArgs e)
     {
+        var result = e.Result;
         if (result.Error == null)
-            statusLog.Append($"数据库已发布到 IPNS[{result.KeyName ?? AppConfig.PublishKeyName}]。");
+            statusLog.Append($"数据库[{result.LibraryName}]已发布到 IPNS[{result.KeyName}]。");
         else
             statusLog.Append($"IPNS 后台发布失败：{result.Error.Message}");
     }
@@ -68,8 +72,8 @@ public sealed class AppServices : IDisposable
         updateScheduler.Dispose();
         Playback.Dispose();
         AppLog.Message -= statusLog.Append;
-        Ipfs.IpnsPublished -= OnIpnsPublished;
-        Ipfs.Dispose();
+        Libraries.IpnsPublished -= OnIpnsPublished;
         Subscriptions.Dispose();
+        Libraries.Dispose();
     }
 }

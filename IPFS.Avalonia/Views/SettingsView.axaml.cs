@@ -15,4 +15,17 @@ public partial class SettingsView : UserControl
         if (sender is not Control { DataContext: IpnsSubscription sub }) return;
         if (DataContext is SettingsViewModel vm) vm.CommitAlias(sub);
     }
+
+    /// <summary>本地库发布目标下拉切换：校验失败时把选中项恢复为该库当前值</summary>
+    async void OnLibraryKeySelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not ComboBox combo) return;
+        if (combo.DataContext is not LocalLibrary library) return;
+        if (DataContext is not SettingsViewModel vm) return;
+        if (combo.SelectedItem is not string selected) return;
+        if (string.Equals(selected, library.PublishKeyName, StringComparison.Ordinal)) return;
+
+        if (!await vm.ChangeLibraryKeyAsync(library, selected))
+            combo.SelectedItem = library.PublishKeyName;
+    }
 }

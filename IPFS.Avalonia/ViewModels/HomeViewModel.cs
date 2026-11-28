@@ -17,11 +17,11 @@ public partial class HomeViewModel : PageViewModelBase
     /// <summary>窗口宽度低于该值时自动收起左栏</summary>
     public const double AutoCollapseWidth = 1000;
 
-    readonly IPFSService ipfs;
+    readonly LibraryService libraries;
+    readonly RepositoryService repository;
     readonly SubscriptionService subscriptions;
     readonly INavigationService navigation;
     readonly Func<Album, DetailViewModel> createDetail;
-    readonly AlbumSource localSource = new("本地数据", true, null);
 
     CancellationTokenSource coverCts = new();
 
@@ -70,6 +70,18 @@ public partial class HomeViewModel : PageViewModelBase
     [ObservableProperty]
     private AlbumSource? activeSource;
 
+    /// <summary>上次已知的激活库 Id：新建/删除库导致激活库变化时，左栏应跟随切换过去</summary>
+    string? lastActiveLibraryId;
+
+    /// <summary>左栏右键菜单当前指向的数据源（菜单由 HomeView 打开时写入）</summary>
+    [ObservableProperty]
+    private AlbumSource? menuSource;
+
+    /// <summary>右键菜单是否指向本地库；订阅条目只显示"新建本地库"</summary>
+    public bool IsMenuOnLocalLibrary => MenuSource?.IsLocal ?? false;
+
+    partial void OnMenuSourceChanged(AlbumSource? value) => OnPropertyChanged(nameof(IsMenuOnLocalLibrary));
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SourceBarWidth))]
     [NotifyPropertyChangedFor(nameof(SourceBarToggleText))]
@@ -84,42 +96,47 @@ public partial class HomeViewModel : PageViewModelBase
 
     /// <summary>当前是否为本地数据源（远程模式下隐藏上传等写操作）</summary>
     public bool IsLocalSource => ActiveSource?.IsLocal ?? true;
+
+    /// <summary>当前数据源对应的本地库服务；远程源返回 null</summary>
+    IPFSService? CurrentService =>
+        ActiveSource?.Library is { } library ? libraries.GetService(library) : null;
     #endregion
 
     #region 构造与初始化
 
-    public HomeViewModel(PageContext context, IPFSService ipfs, SubscriptionService subscriptions,
-        INavigationService navigation, Func<Album, DetailViewModel> createDetail) : base(context)
+    public HomeViewModel(PageContext context, LibraryService libraries, RepositoryService repository,
+        SubscriptionService subscriptions, INavigationService navigation, Func<Album, DetailViewModel> createDetail)
+        : base(context)
     {
-        this.ipfs = ipfs;
+        this.libraries = libraries;
+        this.repository = repository;
         this.subscriptions = subscriptions;
         this.navigation = navigation;
         this.createDetail = createDetail;
+        lastActiveLibraryId = libraries.ActiveLibrary.Id;
 
         Albums.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsEmpty));
 
-        //先确定默认数据源，再填充左栏（含启动时已保存的订阅）
-        switchingSource = true;
-        ActiveSource = localSource;
-        switchingSource = false;
+        //先填充左栏，再按激活库确定默认数据源
         RebuildSources();
 
         subscriptions.Subscriptions.CollectionChanged += OnSubscriptionsChanged;
         subscriptions.Updated += OnSubscriptionVersionChanged;
         subscriptions.Restored += OnSubscriptionVersionChanged;
+        libraries.LibrariesChanged += OnLibrariesChanged;
     }
 
-    /// <summary>启动时加载数据库中的专辑列表</summary>
+    /// <summary>启动时初始化激活库并加载专辑列表</summary>
     public override async Task InitializeAsync()
     {
         IsBusy = true;
         try
         {
             Log.SetStatus("加载IPFS文件列表");
-            await ipfs.InitializeAsync(Log.Progress);
+            await libraries.GetInitializedAsync(libraries.ActiveLibrary, Log.Progress);
 
             switchingSource = true;
-            ActiveSource = localSource;
+            ActiveSource = FindLibrarySource(libraries.ActiveLibrary) ?? Sources.FirstOrDefault();
             switchingSource = false;
 
             RefreshAlbums();
@@ -144,6 +161,9 @@ public partial class HomeViewModel : PageViewModelBase
     [RelayCommand(CanExecute = nameof(CanUpload))]
     async Task UploadAsync()
     {
+        var service = CurrentService;
+        if (service == null) return;
+
         var path = await Dialogs.PickFolderAsync("选择专辑文件夹");
         if (string.IsNullOrEmpty(path)) return;
         //IPFSService.UploadAsync 约定路径末尾不得有分隔符
@@ -156,7 +176,7 @@ public partial class HomeViewModel : PageViewModelBase
         try
         {
             Log.SetStatus($"上传 {Path.GetFileName(path)} …");
-            await ipfs.UploadAsync(path, Log.Progress, cts.Token);
+            await service.UploadAsync(path, Log.Progress, cts.Token);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -197,8 +217,12 @@ public partial class HomeViewModel : PageViewModelBase
             Log.Append("刷新列表…");
             if (IsLocalSource)
             {
-                await ipfs.UpdateAlbumAsync(Log.Progress);
-                RefreshAlbums();
+                var service = CurrentService;
+                if (service != null)
+                {
+                    await service.UpdateAlbumAsync(Log.Progress);
+                    RefreshAlbums();
+                }
             }
             else
             {
@@ -352,6 +376,8 @@ public partial class HomeViewModel : PageViewModelBase
     {
         //远程订阅只读，且上传/刷新期间不允许删除，避免与数据库写入交叉
         if (!IsLocalSource || IsBusy) return;
+        var service = CurrentService;
+        if (service == null) return;
 
         var confirmed = await Dialogs.ConfirmAsync("删除专辑",
             $"确定删除专辑「{item.Name}」？\n将解除该文件夹及 {item.Album.Files.Count} 个文件在 IPFS 上的固定，" +
@@ -362,7 +388,7 @@ public partial class HomeViewModel : PageViewModelBase
         try
         {
             Log.SetStatus($"删除专辑 {item.Name} …");
-            if (!await ipfs.RemoveAsync(item.Album.Name, Log.Progress))
+            if (!await service.RemoveAsync(item.Album.Name, Log.Progress))
             {
                 Log.SetStatus("删除专辑失败");
                 return;
@@ -411,7 +437,7 @@ public partial class HomeViewModel : PageViewModelBase
             IsBusy = true;
             try
             {
-                if (await ipfs.UncacheAlbumAsync(item.Album, Log.Progress))
+                if (await repository.UncacheAlbumAsync(item.Album, Log.Progress))
                 {
                     pinnedRoots.Remove(item.Album.Hash);
                     item.CacheState = AlbumCacheState.RemoteUncached;
@@ -431,7 +457,7 @@ public partial class HomeViewModel : PageViewModelBase
         IsBusy = true;
         try
         {
-            if (await ipfs.CacheAlbumAsync(item.Album, Log.Progress, cts.Token))
+            if (await repository.CacheAlbumAsync(item.Album, Log.Progress, cts.Token))
             {
                 pinnedRoots.Add(item.Album.Hash);
                 item.CacheState = AlbumCacheState.RemoteCached;
@@ -494,9 +520,17 @@ public partial class HomeViewModel : PageViewModelBase
 
             if (source.IsLocal)
             {
-                if (version != switchVersion) return;
+                var library = source.Library!;
+                if (!libraries.IsInitialized(library))
+                {
+                    Log.SetStatus($"正在加载本地库[{library.Name}]…");
+                    await libraries.GetInitializedAsync(library, Log.Progress);
+                    if (version != switchVersion) return;
+                }
+                libraries.SetActiveLibrary(library);
+                lastActiveLibraryId = library.Id;
                 RefreshAlbums();
-                Log.SetStatus($"当前数据源：本地数据（{Albums.Count} 个专辑）");
+                Log.SetStatus($"当前数据源：{library.Name}（{Albums.Count} 个专辑）");
                 return;
             }
 
@@ -547,23 +581,23 @@ public partial class HomeViewModel : PageViewModelBase
             Log.Append($"订阅「{sub.Name}」已在后台下载完成，可切换查看。");
     }
 
-    /// <summary>远程数据不可用时退回本地数据源</summary>
+    /// <summary>远程数据不可用时退回当前激活的本地库</summary>
     void RevertToLocal()
     {
         var previous = switchingSource;
         switchingSource = true;
-        ActiveSource = localSource;
+        ActiveSource = FindLibrarySource(libraries.ActiveLibrary) ?? Sources.FirstOrDefault();
         switchingSource = previous;
         RefreshAlbums();
-        Log.SetStatus("已切回本地数据");
+        Log.SetStatus("已切回本地库");
     }
 
     #endregion
 
     #region 列表与封面
 
-    /// <summary>整体刷新卡片集合（本地数据）</summary>
-    void RefreshAlbums() => ShowAlbums(ipfs.AlbumDict.Values, canModify: true);
+    /// <summary>整体刷新卡片集合（当前本地库）</summary>
+    void RefreshAlbums() => ShowAlbums(CurrentService?.AlbumDict.Values ?? [], canModify: true);
 
     /// <summary>用给定专辑集合重建卡片，并重新触发封面懒加载</summary>
     void ShowAlbums(IEnumerable<Album> albums, bool canModify)
@@ -630,43 +664,73 @@ public partial class HomeViewModel : PageViewModelBase
     /// <summary>订阅增删后重建左栏并使选中项保持有效</summary>
     void OnSubscriptionsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildSources();
 
+    /// <summary>本地库增删改后重建左栏；激活库变化时自动切换过去</summary>
+    void OnLibrariesChanged(object? sender, EventArgs e) => RebuildSources();
+
     void RebuildSources()
     {
         SyncSubscriptionWatchers();
 
         var previous = ActiveSource;
+        var activeChanged = !string.Equals(lastActiveLibraryId, libraries.ActiveLibrary.Id, StringComparison.Ordinal);
+        lastActiveLibraryId = libraries.ActiveLibrary.Id;
+
         Sources.Clear();
-        Sources.Add(localSource);
+        foreach (var library in libraries.Libraries.OrderBy(lib => lib.CreatedAt, StringComparer.Ordinal))
+            Sources.Add(new AlbumSource(library.Name, library, null));
         foreach (var sub in subscriptions.Subscriptions)
-            Sources.Add(new AlbumSource(sub.Name, false, sub));
+            Sources.Add(new AlbumSource(sub.Name, null, sub));
 
-        AlbumSource target = localSource;
-        if (previous is { IsLocal: false, Subscription: not null })
+        AlbumSource? target = null;
+        if (!activeChanged && previous != null)
         {
-            var match = Sources.FirstOrDefault(s =>
-                s.Subscription != null && IsSameSource(s.Subscription, previous.Subscription));
-            if (match != null) target = match;
+            if (previous.Library != null)
+                target = Sources.FirstOrDefault(s => s.Library != null &&
+                    string.Equals(s.Library.Id, previous.Library.Id, StringComparison.Ordinal));
+            else if (previous.Subscription != null)
+                target = Sources.FirstOrDefault(s => s.Subscription != null &&
+                    IsSameSource(s.Subscription, previous.Subscription));
         }
-        else if (previous is { IsLocal: true })
-        {
-            target = localSource;
-        }
+        if (activeChanged)
+            target = FindLibrarySource(libraries.ActiveLibrary) ?? target;
+        target ??= FindLibrarySource(libraries.ActiveLibrary) ?? Sources.FirstOrDefault();
+        if (target == null) return;
 
-        if (Equals(target, ActiveSource)) return;
-
-        //仅显示名变化（仍是同一订阅）时静默替换选中项，避免重新加载专辑列表
-        var sameSource = previous is { IsLocal: false, Subscription: not null } &&
-                         target is { IsLocal: false, Subscription: not null } &&
-                         IsSameSource(previous.Subscription, target.Subscription);
-        if (!sameSource)
+        if (!IsSameIdentity(previous, target))
         {
-            ActiveSource = target;
+            //构造期只静默落选中项，真正的加载由 InitializeAsync 负责
+            if (previous == null)
+            {
+                switchingSource = true;
+                ActiveSource = target;
+                switchingSource = false;
+            }
+            else
+            {
+                ActiveSource = target;
+            }
             return;
         }
 
+        //仅显示名变化（仍是同一库或同一订阅）时静默替换选中项，避免重新加载专辑列表
         switchingSource = true;
         ActiveSource = target;
         switchingSource = false;
+    }
+
+    /// <summary>找到某个本地库对应的左栏条目</summary>
+    AlbumSource? FindLibrarySource(LocalLibrary library) =>
+        Sources.FirstOrDefault(s => s.Library != null && string.Equals(s.Library.Id, library.Id, StringComparison.Ordinal));
+
+    /// <summary>两个数据源是否指向同一本地库或同一订阅</summary>
+    static bool IsSameIdentity(AlbumSource? a, AlbumSource b)
+    {
+        if (a == null) return false;
+        if (a.Library != null && b.Library != null)
+            return string.Equals(a.Library.Id, b.Library.Id, StringComparison.Ordinal);
+        if (a.Subscription != null && b.Subscription != null)
+            return IsSameSource(a.Subscription, b.Subscription);
+        return false;
     }
 
     /// <summary>同类型且标识相同即视为同一订阅（IPNS 与 CID 可能使用相同字符串）</summary>
@@ -726,6 +790,213 @@ public partial class HomeViewModel : PageViewModelBase
 
     #endregion
 
+    #region 本地库管理
+
+    /// <summary>新建本地库（首页顶栏按钮与左栏右键共用）</summary>
+    [RelayCommand]
+    async Task CreateLibraryAsync()
+    {
+        if (IsBusy) return;
+
+        if (libraries.Libraries.Count >= LibraryService.SoftLibraryLimit &&
+            !await Dialogs.ConfirmAsync("本地库数量提示",
+                $"已有 {libraries.Libraries.Count} 个本地库，继续增加会让左栏过长且占用更多磁盘空间。\n是否仍然继续？"))
+            return;
+
+        var keys = await LoadPublishKeyNamesAsync();
+        var result = await Dialogs.EditLibraryAsync(
+            "新建本地库",
+            string.Empty,
+            keys.Count > 0 ? keys[0] : AppConfig.DefaultPublishKeyName,
+            keys,
+            name => LibraryService.ValidateName(name));
+        if (result == null) return;
+
+        IsBusy = true;
+        try
+        {
+            var (library, error) = await libraries.CreateAsync(result.Name, result.PublishKeyName, Log.Progress);
+            if (library == null)
+            {
+                Log.Append($"新建本地库失败：{error}");
+                return;
+            }
+            Log.Append($"已新建本地库[{library.Name}]，发布目标 IPNS[{library.PublishKeyName}]。");
+            RebuildSources();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>重命名左栏右键选中的本地库（只改显示名与 manifest 名称）</summary>
+    [RelayCommand]
+    async Task RenameLibraryAsync()
+    {
+        if (MenuSource?.Library is not { } library || IsBusy) return;
+
+        var result = await Dialogs.EditLibraryAsync(
+            $"重命名本地库[{library.Name}]",
+            library.Name,
+            null,
+            [],
+            name => LibraryService.ValidateName(name, library.Id));
+        if (result == null) return;
+
+        var error = libraries.Rename(library, result.Name);
+        if (error != null)
+        {
+            Log.Append(error);
+            return;
+        }
+        RebuildSources();
+        Log.Append($"本地库已重命名为[{library.Name}]，下次发布时写入新的名称。");
+    }
+
+    /// <summary>删除左栏右键选中的本地库（至少保留一个）</summary>
+    [RelayCommand]
+    async Task DeleteLibraryAsync()
+    {
+        if (MenuSource?.Library is not { } library || IsBusy) return;
+
+        if (libraries.Libraries.Count <= 1)
+        {
+            Log.Append("至少保留一个本地库，无法删除。");
+            return;
+        }
+
+        var albumCount = await libraries.GetAlbumCountAsync(library);
+        var confirmed = await Dialogs.ConfirmAsync("删除本地库",
+            $"确定删除本地库「{library.Name}」？\n" +
+            $"库内 {albumCount} 个专辑的本地记录与数据库文件将被删除，操作不可撤销。\n" +
+            "将解除该库发布目录的固定；已发布内容在其他节点上仍可访问，但本机不再为其提供内容。");
+        if (!confirmed) return;
+
+        IsBusy = true;
+        try
+        {
+            var (ok, message) = await libraries.DeleteAsync(library, Log.Progress);
+            Log.Append(message);
+            if (!ok) return;
+            RebuildSources();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>复制本地库分享文本（IPNS 地址与最近发布 CID）</summary>
+    [RelayCommand]
+    async Task CopyLibraryShareTextAsync()
+    {
+        if (MenuSource?.Library is not { } library) return;
+
+        string? keyId = null;
+        try
+        {
+            var keys = await IPFSHttpAPI.GetIPNSAsync();
+            keyId = keys.FirstOrDefault(item =>
+                string.Equals(item.Name, library.PublishKeyName, StringComparison.OrdinalIgnoreCase))?.Id;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(ex, "读取 IPNS 密钥失败");
+        }
+
+        if (string.IsNullOrWhiteSpace(keyId))
+        {
+            Log.Append($"读取 IPNS[{library.PublishKeyName}]失败，无法生成分享文本。");
+            return;
+        }
+
+        var text = $"本地库：{library.Name}\nIPNS：/ipns/{keyId}";
+        if (!string.IsNullOrWhiteSpace(library.LastPublishedCid))
+            text += $"\n最近发布 CID：{library.LastPublishedCid}";
+        await Dialogs.CopyToClipboardAsync(text);
+        Log.SetStatus("已复制本地库分享文本");
+    }
+
+    /// <summary>在资源管理器中打开本地库目录</summary>
+    [RelayCommand]
+    void OpenLibraryFolder()
+    {
+        var path = MenuSource?.Library?.DirectoryPath;
+        if (string.IsNullOrEmpty(path)) return;
+        try
+        {
+            Directory.CreateDirectory(path);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(ex, "打开本地库目录失败");
+            Log.Append($"打开目录失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>切换某库的发布密钥，并询问是否立即发布（默认立即发布）</summary>
+    public async Task ChangePublishKeyAsync(LocalLibrary library, string keyName)
+    {
+        var error = await libraries.SetPublishKeyAsync(library, keyName);
+        if (error != null)
+        {
+            Log.Append(error);
+            return;
+        }
+
+        Log.Append($"本地库[{library.Name}]的发布目标已改为 IPNS[{library.PublishKeyName}]。");
+        if (!await Dialogs.ConfirmAsync("发布到 IPNS",
+                $"是否立即把本地库[{library.Name}]的数据库发布到 IPNS[{library.PublishKeyName}]？"))
+            return;
+
+        await PublishLibraryAsync(library);
+    }
+
+    /// <summary>读取节点上的 IPNS 密钥名（右键发布子菜单与新库对话框使用）</summary>
+    public async Task<IReadOnlyList<string>> LoadPublishKeyNamesAsync()
+    {
+        try
+        {
+            var keys = await IPFSHttpAPI.GetIPNSAsync();
+            return keys.Select(item => item.Name)
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(ex, "读取 IPNS 密钥失败");
+            Log.Append($"读取 IPNS 密钥失败：{ex.Message}");
+            return [];
+        }
+    }
+
+    /// <summary>立即把指定库的数据库发布到它的 IPNS 密钥</summary>
+    public async Task PublishLibraryAsync(LocalLibrary library)
+    {
+        IsBusy = true;
+        try
+        {
+            Log.SetStatus($"正在发布本地库[{library.Name}]…");
+            await libraries.GetService(library).PublishDatabaseAsync(library.Name, Log.Progress);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(ex, "发布本地库失败");
+            Log.Append($"发布本地库[{library.Name}]失败：{ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    #endregion
+
     #region 生命周期
 
     public override void Dispose()
@@ -736,6 +1007,7 @@ public partial class HomeViewModel : PageViewModelBase
         subscriptions.Subscriptions.CollectionChanged -= OnSubscriptionsChanged;
         subscriptions.Updated -= OnSubscriptionVersionChanged;
         subscriptions.Restored -= OnSubscriptionVersionChanged;
+        libraries.LibrariesChanged -= OnLibrariesChanged;
 
         foreach (var tracked in trackedSubscriptions)
             tracked.PropertyChanged -= OnSubscriptionPropertyChanged;

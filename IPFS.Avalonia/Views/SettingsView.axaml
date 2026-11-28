@@ -27,7 +27,7 @@
                 <StackPanel Spacing="10">
                     <TextBlock Text="连接与存储" FontWeight="SemiBold" />
 
-                    <Grid ColumnDefinitions="110,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+                    <Grid ColumnDefinitions="110,*,Auto" RowDefinitions="Auto,Auto,Auto"
                           RowSpacing="8" ColumnSpacing="8">
                         <TextBlock Text="HTTP API" Opacity="0.7" VerticalAlignment="Center" />
                         <TextBox Grid.Column="1" Text="{Binding ApiBaseUrl}"
@@ -47,17 +47,9 @@
                         <Button Grid.Row="2" Grid.Column="2" Content="打开" Width="64"
                                 Command="{Binding OpenRootFolderCommand}"
                                 ToolTip.Tip="在资源管理器中查看数据根目录" />
-
-                        <TextBlock Grid.Row="3" Text="数据库文件名" Opacity="0.7" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding DatabaseFileName}"
-                                 PlaceholderText="IPFSData.db" />
-
-                        <TextBlock Grid.Row="4" Text="数据仓库名称" Opacity="0.7" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding RepositoryName}"
-                                 PlaceholderText="我的文件库" />
                     </Grid>
 
-                    <TextBlock Text="{Binding DatabaseFilePath}" FontSize="11" Opacity="0.6"
+                    <TextBlock Text="{Binding DataRootPath}" FontSize="11" Opacity="0.6"
                                TextWrapping="Wrap" />
                     <TextBlock Text="{Binding ApiTestResult}" FontSize="12" Opacity="0.75"
                                TextWrapping="Wrap" />
@@ -71,13 +63,66 @@
                                    FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
                     </StackPanel>
 
-                    <TextBlock Text="API 与网关保存后立即生效；数据库路径变更需重启程序。" FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
-                    <TextBlock Text="数据仓库名称会写入 IPNS 的 manifest；改名后不会立即重新发布，下次上传或发布时生效。"
-                               FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
+                    <TextBlock Text="API 与网关保存后立即生效；数据根目录变更需重启程序。" FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
 
-            <!-- IPNS -->
+            <!-- 本地库：每个库独立数据库与发布目标 -->
+            <Border Background="{DynamicResource CardBackgroundBrush}"
+                    BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
+                    CornerRadius="6" Padding="12">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="本地库" FontWeight="SemiBold" />
+                    <TextBlock FontSize="11" Opacity="0.6" TextWrapping="Wrap"
+                               Text="每个本地库拥有独立数据库与发布目标；库名会写入 IPNS 的 manifest，改名后下次发布时生效。至少保留一个本地库。" />
+
+                    <ItemsControl ItemsSource="{Binding Libraries}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="core:LocalLibrary">
+                                <Border BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="0,0,0,1" Padding="0,6">
+                                    <Grid ColumnDefinitions="170,150,*,Auto" RowDefinitions="Auto,Auto"
+                                          RowSpacing="4" ColumnSpacing="8">
+                                        <Button Content="{Binding Name}" HorizontalAlignment="Left"
+                                                Background="Transparent" Padding="2,0"
+                                                Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).RenameLibraryCommand}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip.Tip="点击重命名（不搬动磁盘文件）" />
+                                        <ComboBox Grid.Column="1"
+                                                  ItemsSource="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).LibraryKeyOptions}"
+                                                  SelectedItem="{Binding PublishKeyName, Mode=OneWay}"
+                                                  SelectionChanged="OnLibraryKeySelectionChanged"
+                                                  ToolTip.Tip="选择该库发布到哪个 IPNS 密钥" />
+                                        <TextBlock Grid.Column="2" Text="{Binding DirectoryPath}" FontSize="11"
+                                                   Opacity="0.6" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip.Tip="{Binding DirectoryPath}" />
+                                        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6">
+                                            <Button Content="打开" Width="56"
+                                                    Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).OpenLibraryFolderCommand}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Content="删除" Width="56"
+                                                    IsEnabled="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).CanDeleteLibrary}"
+                                                    Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).DeleteLibraryCommand}"
+                                                    CommandParameter="{Binding}" />
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Row="1" Grid.ColumnSpan="4" Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="{Binding PublishStateText}" FontSize="11" Opacity="0.6" />
+                                            <Button Content="复制发布 CID" FontSize="11" Padding="4,0"
+                                                    IsVisible="{Binding LastPublishedCid, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"
+                                                    Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).CopyLibraryCidCommand}"
+                                                    CommandParameter="{Binding}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- IPNS：只读展示密钥与绑定关系，发布目标在各库行内切换 -->
             <Border Background="{DynamicResource CardBackgroundBrush}"
                     BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
                     CornerRadius="6" Padding="12">
@@ -86,37 +131,22 @@
                         <TextBlock Text="IPNS 密钥" FontWeight="SemiBold" VerticalAlignment="Center" />
                         <Button Grid.Column="1" Content="刷新" Width="64" Command="{Binding RefreshIpnsCommand}" />
                     </Grid>
-                    <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" RowSpacing="6"
-                          ColumnSpacing="8">
-                        <TextBlock Text="发布密钥" Opacity="0.7" VerticalAlignment="Center" />
-                        <ComboBox Grid.Column="1" Width="180" HorizontalAlignment="Left"
-                                  ItemsSource="{Binding PublishKeyOptions}"
-                                  SelectedItem="{Binding SelectedPublishKey}" />
-
-                        <TextBlock Grid.Row="1" Text="当前发布密钥" Opacity="0.7"
-                                   VerticalAlignment="Center" />
-                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding CurrentPublishKeyText}"
-                                   FontFamily="Consolas,Menlo,monospace" FontSize="12"
-                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                   ToolTip.Tip="{Binding CurrentPublishKeyText}" />
-                        <Button Grid.Row="1" Grid.Column="2" Content="分享" Width="64"
-                                HorizontalAlignment="Right"
-                                Command="{Binding CopyShareTextCommand}"
-                                ToolTip.Tip="复制订阅源分享文本（名称、地址与提示）" />
-                    </Grid>
                     <TextBlock FontSize="11" Opacity="0.6" TextWrapping="Wrap"
-                               Text="切换只影响今后的发布；订阅者需改用新 IPNS 才能继续获取更新。" />
+                               Text="一个密钥只能绑定一个本地库；发布目标请在上方本地库列表中切换。" />
                     <ItemsControl ItemsSource="{Binding IpnsKeys}">
                         <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="core:IPNSData">
-                                <Grid ColumnDefinitions="120,*,Auto" Margin="0,2">
+                            <DataTemplate x:DataType="vm:IpnsKeyItem">
+                                <Grid ColumnDefinitions="120,140,*,Auto" Margin="0,2">
                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
                                                VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Id}"
+                                    <TextBlock Grid.Column="1" Text="{Binding BoundLibrary}"
+                                               FontSize="12" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Id}"
                                                FontFamily="Consolas,Menlo,monospace" FontSize="12"
                                                VerticalAlignment="Center"
                                                TextTrimming="CharacterEllipsis" />
-                                    <Button Grid.Column="2" Content="复制"  Width="64"
+                                    <Button Grid.Column="3" Content="复制"  Width="64"
                                             Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).CopyIpnsCommand}"
                                             CommandParameter="{Binding}" />
                                 </Grid>
@@ -156,7 +186,7 @@
                                         <TextBox Text="{Binding Alias, Mode=TwoWay}" VerticalAlignment="Center"
                                                  PlaceholderText="{Binding Name}"
                                                  LostFocus="OnAliasLostFocus"
-                                                 ToolTip.Tip="别名；留空则跟随数据仓库名称" />
+                                                 ToolTip.Tip="别名；留空则跟随远端库名称" />
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
                                                     HorizontalAlignment="Left" VerticalAlignment="Center">
                                             <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1"

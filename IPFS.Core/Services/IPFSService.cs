@@ -10,9 +10,14 @@ public partial class IPFSService : IDisposable
     public SQLiteKit SQLKit;
     public ConcurrentDictionary<string, Album> AlbumDict { get; } = [];
 
-    public IPFSService()
+    /// <summary>该实例对应的本地库（数据库、发布密钥与暂存目录都由它决定）</summary>
+    public LocalLibrary Library { get; }
+
+    public IPFSService(LocalLibrary library)
     {
-        SQLKit = new SQLiteKit(AppConfig.DatabaseFileName, AppConfig.RootFolder);
+        Library = library;
+        //数据库固定名放在库目录下：改名不会搬动文件，迁移失败时临时指向老路径
+        SQLKit = new SQLiteKit(Path.GetFileName(library.DatabaseFilePath), Path.GetDirectoryName(library.DatabaseFilePath)!);
     }
 
     public async Task InitializeAsync(IProgress<string> progress)
@@ -161,149 +166,6 @@ public partial class IPFSService : IDisposable
 
         }
     }
-
-    #region 远程专辑缓存与仓库维护
-
-    /// <summary>缓存固定、解除固定与仓库清理共用的串行门，避免 GC 与 pin 操作并发</summary>
-    readonly SemaphoreSlim repoGate = new(1, 1);
-
-    /// <summary>
-    /// 缓存远程专辑：递归固定根 CID，拉取整棵目录树后即可离线浏览。
-    /// 取消后已下载的块残留但未固定，不计为已缓存。
-    /// </summary>
-    /// <param name="album">远程专辑</param>
-    /// <param name="progress">进度与结果提示</param>
-    /// <param name="token">取消令牌</param>
-    /// <returns>缓存成功返回 true</returns>
-    public async Task<bool> CacheAlbumAsync(Album album, IProgress<string>? progress, CancellationToken token = default)
-    {
-        var acquired = false;
-        try
-        {
-            await repoGate.WaitAsync(token);
-            acquired = true;
-            progress?.Report($"正在缓存[{album.Name}]…");
-            await IPFSHttpAPI.PinAddAsync(album.Hash, "recursive", token);
-            progress?.Report($"已缓存[{album.Name}]，可离线浏览；本机已开始作为提供者分享该专辑。");
-            return true;
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            progress?.Report($"已取消缓存[{album.Name}]。");
-            return false;
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "缓存专辑失败");
-            progress?.Report($"缓存[{album.Name}]失败：{e.Message}");
-            return false;
-        }
-        finally
-        {
-            if (acquired) repoGate.Release();
-        }
-    }
-
-    /// <summary>
-    /// 解除远程专辑的缓存固定：只做 pin/rm，不执行 repo gc，磁盘空间由设置页手动清理释放。
-    /// 同一 CID 属于本地专辑时拒绝解除，保护本地专辑的固定。
-    /// </summary>
-    /// <param name="album">远程专辑</param>
-    /// <param name="progress">结果提示</param>
-    /// <returns>成功解除返回 true</returns>
-    public async Task<bool> UncacheAlbumAsync(Album album, IProgress<string>? progress)
-    {
-        if (AlbumDict.Values.Any(local => string.Equals(local.Hash, album.Hash, StringComparison.Ordinal)))
-        {
-            progress?.Report($"该 CID 同时属于本地专辑，不能删除[{album.Name}]的缓存。");
-            return false;
-        }
-
-        await repoGate.WaitAsync();
-        try
-        {
-            await IPFSHttpAPI.PinRemoveAsync(album.Hash);
-            progress?.Report($"已解除[{album.Name}]的缓存固定，本机不再提供该专辑内容；磁盘空间将在设置页清理仓库时释放。");
-            return true;
-        }
-        catch (HttpRequestException e) when (e.Message.Contains("not pinned", StringComparison.OrdinalIgnoreCase))
-        {
-            progress?.Report($"[{album.Name}]当前未缓存.");
-            return false;
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "解除专辑缓存失败");
-            progress?.Report($"删除[{album.Name}]缓存失败：{e.Message}");
-            return false;
-        }
-        finally
-        {
-            repoGate.Release();
-        }
-    }
-
-    /// <summary>
-    /// 清理仓库中所有未固定数据（repo/gc）：本地专辑与缓存专辑的递归固定不受影响。
-    /// 清理前后各取一次 repo/stat，用于在日志中给出释放空间。
-    /// </summary>
-    /// <param name="progress">进度与结果提示</param>
-    /// <param name="token">取消令牌</param>
-    /// <returns>清理成功返回 true</returns>
-    public async Task<bool> CleanupRepositoryAsync(IProgress<string>? progress, CancellationToken token = default)
-    {
-        var acquired = false;
-        try
-        {
-            await repoGate.WaitAsync(token);
-            acquired = true;
-
-            var before = await TryGetRepoSizeAsync(token);
-            progress?.Report("正在清理未固定数据…");
-            await IPFSHttpAPI.RepoGcAsync(token);
-            var after = await TryGetRepoSizeAsync(token);
-
-            if (before != null && after != null && before - after > 0)
-                progress?.Report($"已清理未固定数据，释放约 {FormatSize(before.Value - after.Value)}；被清理的内容本机不再提供。");
-            else
-                progress?.Report("未固定数据清理完成；被清理的内容本机不再提供。");
-            return true;
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            progress?.Report("已取消清理未固定数据。");
-            return false;
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "清理仓库失败");
-            progress?.Report($"清理未固定数据失败：{e.Message}");
-            return false;
-        }
-        finally
-        {
-            if (acquired) repoGate.Release();
-        }
-    }
-
-    static async Task<long?> TryGetRepoSizeAsync(CancellationToken token)
-    {
-        try
-        {
-            return (await IPFSHttpAPI.RepoStatAsync(token))?.RepoSize;
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "读取仓库容量失败");
-            return null;
-        }
-    }
-
-    static string FormatSize(long bytes) => bytes >= 1024 * 1024
-        ? $"{bytes / 1024.0 / 1024.0:F1} MB"
-        : $"{bytes / 1024.0:F1} KB";
-
-    #endregion
 }
 
 #region 数据结构

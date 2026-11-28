@@ -37,25 +37,6 @@ public abstract partial class PageViewModelBase(PageContext context) : Observabl
 }
 
 /// <summary>
-/// 视图相关交互的抽象：选择文件夹/文件与确认框。
-/// 由视图层实现，视图模型只依赖此接口。
-/// </summary>
-public interface IDialogService
-{
-    /// <summary>选择文件夹，取消时返回 null</summary>
-    Task<string?> PickFolderAsync(string title);
-
-    /// <summary>选择视频文件，取消时返回 null</summary>
-    Task<string?> PickVideoFileAsync(string title);
-
-    /// <summary>确认对话框</summary>
-    Task<bool> ConfirmAsync(string title, string message);
-
-    /// <summary>复制文本到系统剪贴板</summary>
-    Task CopyToClipboardAsync(string text);
-}
-
-/// <summary>
 /// 状态与日志的契约：页面状态行与诊断列表绑定它，
 /// 业务层也通过它上报状态与进度。
 /// </summary>
@@ -79,6 +60,45 @@ public interface IStatusLogService : INotifyPropertyChanged
     /// <summary>追加一条日志，同时把状态栏更新为该消息</summary>
     void Append(string message);
 }
+
+/// <summary>
+/// 视图相关交互的抽象：选择文件夹/文件与确认框。
+/// 由视图层实现，视图模型只依赖此接口。
+/// </summary>
+public interface IDialogService
+{
+    /// <summary>选择文件夹，取消时返回 null</summary>
+    Task<string?> PickFolderAsync(string title);
+
+    /// <summary>选择视频文件，取消时返回 null</summary>
+    Task<string?> PickVideoFileAsync(string title);
+
+    /// <summary>确认对话框</summary>
+    Task<bool> ConfirmAsync(string title, string message);
+
+    /// <summary>
+    /// 本地库编辑对话框：名称输入 + 可选发布密钥下拉。
+    /// <paramref name="publishKeyOptions"/> 为空时只显示名称（用于重命名）。
+    /// </summary>
+    /// <param name="title">窗口标题</param>
+    /// <param name="initialName">初始库名</param>
+    /// <param name="initialPublishKeyName">初始发布密钥；不显示密钥时忽略</param>
+    /// <param name="publishKeyOptions">可选密钥名</param>
+    /// <param name="validateName">库名校验：返回 null 表示合法，否则返回错误提示</param>
+    /// <returns>用户取消时返回 null</returns>
+    Task<LibraryEditResult?> EditLibraryAsync(
+        string title,
+        string initialName,
+        string? initialPublishKeyName,
+        IReadOnlyList<string> publishKeyOptions,
+        Func<string, string?>? validateName);
+
+    /// <summary>复制文本到系统剪贴板</summary>
+    Task CopyToClipboardAsync(string text);
+}
+
+/// <summary>本地库编辑结果：库名称与发布密钥（未显示密钥时为 null）</summary>
+public sealed record LibraryEditResult(string Name, string? PublishKeyName);
 
 /// <summary>
 /// 页面共享依赖：由组合根创建一次，传给每个页面。

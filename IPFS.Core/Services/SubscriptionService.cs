@@ -40,8 +40,11 @@ public sealed class SubscriptionService : IDisposable
     /// <summary>UI 线程投递（订阅在后台队列执行，集合改动必须回到 UI 线程）</summary>
     readonly Action<Action>? dispatch;
 
-    /// <summary>本地专辑服务：取消订阅时用于跳过与本地专辑共享的 CID</summary>
-    readonly IPFSService? ipfs;
+    /// <summary>本地库管理器：取消订阅时用于跳过与任一本地库专辑共享的 CID</summary>
+    readonly LibraryService? libraries;
+
+    /// <summary>仓库维护：解除远程专辑缓存固定</summary>
+    readonly RepositoryService? repository;
 
     readonly CancellationTokenSource cts = new();
 
@@ -60,11 +63,16 @@ public sealed class SubscriptionService : IDisposable
     /// <summary>订阅数据根目录</summary>
     public string RootDirectory => rootDirectory;
 
-    public SubscriptionService(Action<string> log, Action<Action>? dispatch = null, IPFSService? ipfs = null)
+    public SubscriptionService(
+        Action<string> log,
+        Action<Action>? dispatch = null,
+        LibraryService? libraries = null,
+        RepositoryService? repository = null)
     {
         this.log = log;
         this.dispatch = dispatch;
-        this.ipfs = ipfs;
+        this.libraries = libraries;
+        this.repository = repository;
         rootDirectory = AppConfig.SubscriptionsDirectory;
         foreach (var sub in AppConfig.Subscriptions)
             Subscriptions.Add(sub);
@@ -331,10 +339,10 @@ public sealed class SubscriptionService : IDisposable
     /// <param name="quietWhenNothingRemoved">没有实际解除时不写日志（更新流程使用）</param>
     async Task UnpinCachedAlbumsAsync(List<Album> albums, bool quietWhenNothingRemoved = false)
     {
-        if (ipfs == null || albums.Count == 0) return;
+        if (libraries == null || repository == null || albums.Count == 0) return;
 
-        var localRoots = new HashSet<string>(
-            ipfs.AlbumDict.Values.Select(album => album.Hash), StringComparer.Ordinal);
+        //保护全部本地库的专辑：非激活库的专辑同样不能失去固定
+        var localRoots = await libraries.GetAllLocalAlbumRootsAsync();
         var sharedRoots = new HashSet<string>(StringComparer.Ordinal);
         foreach (var other in Subscriptions)
         {
@@ -383,7 +391,7 @@ public sealed class SubscriptionService : IDisposable
                 continue;
             }
 
-            if (await ipfs.UncacheAlbumAsync(album, progress))
+            if (await repository.UncacheAlbumAsync(album, progress))
                 removed++;
         }
 

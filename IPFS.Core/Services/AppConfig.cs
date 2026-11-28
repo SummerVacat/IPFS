@@ -3,7 +3,7 @@
 namespace IPFS;
 
 /// <summary>
-/// 应用级配置：HTTP API 地址、视频网关、数据根目录、仓库名称、IPNS 订阅与定时更新。
+/// 应用级配置：HTTP API 地址、视频网关、数据根目录、本地库注册表、IPNS 订阅与定时更新。
 /// 配置文件固定为 exe 旁的 Data/settings.json；首次启动使用默认值。
 /// </summary>
 public static class AppConfig
@@ -37,26 +37,36 @@ public static class AppConfig
     /// <summary>数据根目录配置值：相对路径按 exe 目录解析，也可填绝对路径</summary>
     public static string RootFolderName { get; private set; } = DefaultRootFolderName;
 
-    public static string DatabaseFileName { get; private set; } = DefaultDatabaseFileName;
+    /// <summary>老配置中的数据库文件名：仅迁移时读取一次，不再写回</summary>
+    public static string LegacyDatabaseFileName { get; private set; } = DefaultDatabaseFileName;
 
     /// <summary>是否使用深色主题（界面偏好，随配置文件一起保存）</summary>
     public static bool IsDarkMode { get; private set; }
 
-    /// <summary>数据仓库名称，发布 IPNS 时写入 manifest</summary>
-    public static string RepositoryName { get; private set; } = DefaultRepositoryName;
+    /// <summary>老配置中的数据仓库名称：仅用于迁移时命名首个本地库</summary>
+    public static string LegacyRepositoryName { get; private set; } = DefaultRepositoryName;
 
-    /// <summary>发布 IPNS 使用的本机密钥名</summary>
-    public static string PublishKeyName { get; private set; } = DefaultPublishKeyName;
+    /// <summary>老配置中的发布密钥：仅用于迁移时为首个本地库指定发布目标</summary>
+    public static string LegacyPublishKeyName { get; private set; } = DefaultPublishKeyName;
 
     /// <summary>已保存的 IPNS 订阅</summary>
     public static IReadOnlyList<IpnsSubscription> Subscriptions { get; private set; } = [];
+
+    /// <summary>本地库注册表；启动后由 LibraryService 保证至少存在一个</summary>
+    static readonly List<LocalLibrary> libraries = [];
+
+    /// <summary>全部本地库（只读视图，配置文件中持久化）</summary>
+    public static IReadOnlyList<LocalLibrary> Libraries => libraries;
+
+    /// <summary>上次激活的本地库 Id</summary>
+    public static string? ActiveLibraryId { get; private set; }
 
     public static bool AutoUpdateEnabled { get; private set; }
 
     public static int AutoUpdateIntervalMinutes { get; private set; } = DefaultAutoUpdateIntervalMinutes;
 
-    /// <summary>数据库完整路径（相对路径按 exe 所在目录解析）</summary>
-    public static string DatabaseFilePath => Path.Combine(RootFolder, DatabaseFileName);
+    /// <summary>本地库根目录：每个库一个以 Id 命名的子目录</summary>
+    public static string LibrariesDirectory => Path.Combine(RootFolder, "Local");
 
     /// <summary>订阅数据根目录（随数据库目录）</summary>
     public static string SubscriptionsDirectory => Path.Combine(RootFolder, "Subscriptions");
@@ -75,16 +85,27 @@ public static class AppConfig
             RootFolderName = string.IsNullOrWhiteSpace(data.RootFolderName)
                 ? DefaultRootFolderName
                 : data.RootFolderName!;
-            DatabaseFileName = string.IsNullOrWhiteSpace(data.DatabaseFileName)
+            LegacyDatabaseFileName = string.IsNullOrWhiteSpace(data.DatabaseFileName)
                 ? DefaultDatabaseFileName
                 : data.DatabaseFileName!;
             IsDarkMode = data.IsDarkMode ?? false;
-            RepositoryName = string.IsNullOrWhiteSpace(data.RepositoryName)
+            LegacyRepositoryName = string.IsNullOrWhiteSpace(data.RepositoryName)
                 ? DefaultRepositoryName
                 : data.RepositoryName!.Trim();
-            PublishKeyName = string.IsNullOrWhiteSpace(data.PublishKeyName)
+            LegacyPublishKeyName = string.IsNullOrWhiteSpace(data.PublishKeyName)
                 ? DefaultPublishKeyName
                 : data.PublishKeyName!.Trim();
+
+            libraries.Clear();
+            foreach (var lib in data.Libraries ?? [])
+            {
+                if (lib == null || string.IsNullOrWhiteSpace(lib.Id)) continue;
+                if (libraries.Any(item => string.Equals(item.Id, lib.Id, StringComparison.Ordinal))) continue;
+                libraries.Add(lib);
+            }
+            ActiveLibraryId = libraries.Any(lib => string.Equals(lib.Id, data.ActiveLibraryId, StringComparison.Ordinal))
+                ? data.ActiveLibraryId
+                : libraries.FirstOrDefault()?.Id;
 
             Subscriptions = (data.Subscriptions ?? [])
                 .Where(s => !string.IsNullOrWhiteSpace(s?.IpnsId))
@@ -103,14 +124,15 @@ public static class AppConfig
     }
 
     /// <summary>恢复默认值并写回配置文件；主题属界面偏好，保持当前选择</summary>
+    /// <remarks>本地库涉及磁盘数据，恢复默认时不清空，避免用户数据被配置重置孤立</remarks>
     public static void ResetToDefaults()
     {
         ApiBaseUrl = DefaultApiBaseUrl;
         GatewayBaseUrl = DefaultGatewayBaseUrl;
         RootFolderName = DefaultRootFolderName;
-        DatabaseFileName = DefaultDatabaseFileName;
-        RepositoryName = DefaultRepositoryName;
-        PublishKeyName = DefaultPublishKeyName;
+        LegacyDatabaseFileName = DefaultDatabaseFileName;
+        LegacyRepositoryName = DefaultRepositoryName;
+        LegacyPublishKeyName = DefaultPublishKeyName;
         Subscriptions = [];
         AutoUpdateEnabled = false;
         AutoUpdateIntervalMinutes = DefaultAutoUpdateIntervalMinutes;
@@ -119,15 +141,14 @@ public static class AppConfig
     }
 
     /// <summary>
-    /// 校验并保存地址/数据库配置，成功后立即更新内存中的配置（API 与网关即时生效）。
-    /// 其余字段（主题、仓库名、订阅、定时更新）原样保留。
+    /// 校验并保存地址配置，成功后立即更新内存中的配置（API 与网关即时生效）。
+    /// 其余字段（主题、本地库、订阅、定时更新）原样保留。
     /// </summary>
     /// <returns>成功返回 null，失败返回可直接展示的错误信息</returns>
     public static string? TrySave(
         string apiBaseUrl,
         string gatewayBaseUrl,
-        string rootFolderName,
-        string databaseFileName)
+        string rootFolderName)
     {
         if (!TryNormalizeUrl(apiBaseUrl, out var api))
             return "HTTP API 地址无效，需以 http:// 或 https:// 开头。";
@@ -135,15 +156,10 @@ public static class AppConfig
             return "视频网关地址无效，需以 http:// 或 https:// 开头。";
         if (string.IsNullOrWhiteSpace(rootFolderName))
             return "数据根目录不能为空。";
-        if (string.IsNullOrWhiteSpace(databaseFileName))
-            return "数据库文件名不能为空。";
-        if (databaseFileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            return "数据库文件名包含非法字符。";
 
         ApiBaseUrl = api;
         GatewayBaseUrl = gateway;
         RootFolderName = rootFolderName.Trim();
-        DatabaseFileName = databaseFileName.Trim();
 
         return Persist() ? null : "保存失败：无法写入配置文件。";
     }
@@ -157,38 +173,55 @@ public static class AppConfig
         Persist();
     }
 
-    /// <summary>保存数据仓库名称（改名不触发重新发布，下次发布时写入 manifest）</summary>
-    public static void SaveRepositoryName(string name)
+    /// <summary>库名是否已被其他库占用（忽略大小写）</summary>
+    public static bool LibraryNameExists(string name, string? exceptId = null)
     {
-        RepositoryName = string.IsNullOrWhiteSpace(name) ? DefaultRepositoryName : name.Trim();
+        var value = name?.Trim() ?? string.Empty;
+        return libraries.Any(lib =>
+            !string.Equals(lib.Id, exceptId, StringComparison.Ordinal) &&
+            string.Equals(lib.Name, value, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>新增本地库并设为激活库</summary>
+    public static void AddLibrary(LocalLibrary library)
+    {
+        libraries.Add(library);
+        ActiveLibraryId = library.Id;
         Persist();
     }
 
-    /// <summary>
-    /// 保存发布密钥：先用 key/list 校验密钥存在，不存在则拒绝并返回提示。
-    /// </summary>
-    /// <returns>成功返回 null，失败返回可直接展示的错误信息</returns>
-    public static async Task<string?> SavePublishKeyAsync(string name)
+    /// <summary>重命名本地库（只改展示名与 manifest 名称，不动磁盘目录）</summary>
+    public static void RenameLibrary(LocalLibrary library, string name)
     {
-        var key = string.IsNullOrWhiteSpace(name) ? DefaultPublishKeyName : name.Trim();
-        List<IPNSData> keys;
-        try
-        {
-            keys = await IPFSHttpAPI.GetIPNSAsync();
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "读取 IPNS 密钥失败");
-            return $"读取 IPNS 密钥失败：{e.Message}";
-        }
-
-        if (!keys.Any(k => string.Equals(k.Name, key, StringComparison.OrdinalIgnoreCase)))
-            return $"发布密钥[{key}]不存在，请在设置页重新选择。";
-
-        PublishKeyName = key;
+        library.Name = name.Trim();
         Persist();
-        return null;
     }
+
+    /// <summary>移除本地库配置；删掉激活库时回落到剩余的第一个</summary>
+    public static void RemoveLibrary(string id)
+    {
+        libraries.RemoveAll(lib => string.Equals(lib.Id, id, StringComparison.Ordinal));
+        if (string.Equals(ActiveLibraryId, id, StringComparison.Ordinal))
+            ActiveLibraryId = libraries.FirstOrDefault()?.Id;
+        Persist();
+    }
+
+    /// <summary>记录激活库；与当前值相同则不写文件</summary>
+    public static void SetActiveLibrary(string id)
+    {
+        if (string.Equals(ActiveLibraryId, id, StringComparison.Ordinal)) return;
+        ActiveLibraryId = id;
+        Persist();
+    }
+
+    /// <summary>发布成功后回写该库的最近发布状态</summary>
+    public static void SaveLibraryPublishState(LocalLibrary library)
+    {
+        Persist();
+    }
+
+    /// <summary>保存本地库列表（改名、发布目标等字段由调用方先写入对象）</summary>
+    public static void SaveLibraries() => Persist();
 
     /// <summary>保存订阅集合（增删、状态变更、别名修改后调用）</summary>
     public static void SaveSubscriptions(IEnumerable<IpnsSubscription> items)
@@ -218,10 +251,9 @@ public static class AppConfig
                 ApiBaseUrl = ApiBaseUrl,
                 GatewayBaseUrl = GatewayBaseUrl,
                 RootFolderName = RootFolderName,
-                DatabaseFileName = DatabaseFileName,
                 IsDarkMode = IsDarkMode,
-                RepositoryName = RepositoryName,
-                PublishKeyName = PublishKeyName,
+                Libraries = libraries.ToList(),
+                ActiveLibraryId = ActiveLibraryId,
                 Subscriptions = Subscriptions.ToList(),
                 AutoUpdateEnabled = AutoUpdateEnabled,
                 AutoUpdateIntervalMinutes = AutoUpdateIntervalMinutes
@@ -259,13 +291,22 @@ public sealed class AppSettingsData
     /// <summary>数据根目录</summary>
     public string? RootFolderName { get; set; }
 
+    /// <summary>老配置字段：仅迁移时读取，新版本不再写回</summary>
     public string? DatabaseFileName { get; set; }
 
     public bool? IsDarkMode { get; set; }
 
+    /// <summary>老配置字段：仅迁移时读取，新版本不再写回</summary>
     public string? RepositoryName { get; set; }
 
+    /// <summary>老配置字段：仅迁移时读取，新版本不再写回</summary>
     public string? PublishKeyName { get; set; }
+
+    /// <summary>本地库注册表</summary>
+    public List<LocalLibrary>? Libraries { get; set; }
+
+    /// <summary>上次激活的本地库 Id</summary>
+    public string? ActiveLibraryId { get; set; }
 
     public List<IpnsSubscription>? Subscriptions { get; set; }
 

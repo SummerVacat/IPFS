@@ -48,6 +48,14 @@ public class SQLiteKit
             await SQLCx.UpdateAsync(storedData);
         }
     }
+
+    /// <summary>关闭连接（删库/删目录前调用，释放 SQLite 文件句柄）；未连接时为空操作</summary>
+    public async Task CloseAsync()
+    {
+        if (sqlconnection == null) return;
+        await sqlconnection.CloseAsync();
+        sqlconnection = null;
+    }
 }
 
 public interface ISQLData

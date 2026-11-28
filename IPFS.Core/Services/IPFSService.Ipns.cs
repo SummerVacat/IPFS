@@ -2,8 +2,13 @@
 
 namespace IPFS;
 
-/// <summary>IPNS 发布结果：成功时带发布值与所用密钥名，失败时带异常</summary>
-public sealed record IpnsPublishResult(string? Value, Exception? Error, string? KeyName = null);
+/// <summary>IPNS 发布结果：成功时带发布值与所用密钥名，失败时带异常；同时携带来源库信息</summary>
+public sealed record IpnsPublishResult(
+    string? Value,
+    Exception? Error,
+    string? KeyName = null,
+    string? LibraryId = null,
+    string? LibraryName = null);
 
 /// <summary>
 /// IPNS 发布部分：上传流程等待发布结果，删除等场景则投递到队列在后台发布。
@@ -11,9 +16,6 @@ public sealed record IpnsPublishResult(string? Value, Exception? Error, string? 
 /// </summary>
 public partial class IPFSService
 {
-    /// <summary>发布暂存目录名（位于数据库目录下，发布前清空）</summary>
-    public const string PublishDirectoryName = "Publish";
-
     /// <summary>后台发布请求队列：容量 1 且丢弃新写入，连续多次请求会合并为一次发布</summary>
     readonly Channel<byte> publishQueue = Channel.CreateBounded<byte>(
         new BoundedChannelOptions(1)
@@ -29,9 +31,8 @@ public partial class IPFSService
     //为空时表示后台发布任务未启动，首次请求时启动一次，不会重复启动
     Task? publishWorker;
 
-    /// <summary>发布暂存目录：Data/Publish</summary>
-    public static string PublishDirectoryPath =>
-        Path.Combine(AppConfig.RootFolder, PublishDirectoryName);
+    /// <summary>该库的发布暂存目录：Data/Publish/&lt;库Id&gt;，多库并发发布互不干扰</summary>
+    public string PublishDirectoryPath => Library.PublishDirectoryPath;
 
     /// <summary>后台发布完成（成功或失败）时触发，由界面层订阅后写入状态栏</summary>
     public event EventHandler<IpnsPublishResult>? IpnsPublished;
@@ -42,10 +43,11 @@ public partial class IPFSService
         await publishGate.WaitAsync(token);
         try
         {
-            var keyName = AppConfig.PublishKeyName;
+            var keyName = Library.PublishKeyName;
             progress?.Report($"正在发布[{albumName}]的数据库到 IPNS[{keyName}]，请稍候…");
             var folder = await UploadDatabaseSnapshotAsync(progress, token);//上传数据库快照并得到目录 CID
             var result = await IPFSHttpAPI.PublishIPNSAsync(folder.Hash, keyName, progress: progress, token: token);
+            SavePublishedState(folder.Hash);
             progress?.Report($"发布[{albumName}]成功，已发布到 IPNS[{keyName}]");
             return result;
         }
@@ -88,9 +90,10 @@ public partial class IPFSService
                 try
                 {
                     var folder = await UploadDatabaseSnapshotAsync(null, publishCts.Token);
-                    var keyName = AppConfig.PublishKeyName;
+                    var keyName = Library.PublishKeyName;
                     var value = await IPFSHttpAPI.PublishIPNSAsync(folder.Hash, keyName, token: publishCts.Token);
-                    IpnsPublished?.Invoke(this, new IpnsPublishResult(value, null, keyName));
+                    SavePublishedState(folder.Hash);
+                    IpnsPublished?.Invoke(this, new IpnsPublishResult(value, null, keyName, Library.Id, Library.Name));
                 }
                 catch (OperationCanceledException) when (publishCts.IsCancellationRequested)
                 {
@@ -100,7 +103,7 @@ public partial class IPFSService
                 {
                     //后台失败只上报，已经完成的本地删除不回滚
                     AppLog.Error(e, "后台发布 IPNS 失败");
-                    IpnsPublished?.Invoke(this, new IpnsPublishResult(null, e));
+                    IpnsPublished?.Invoke(this, new IpnsPublishResult(null, e, Library.PublishKeyName, Library.Id, Library.Name));
                 }
                 finally
                 {
@@ -132,7 +135,7 @@ public partial class IPFSService
         var manifest = new DatabaseManifest
         {
             Schema = DatabaseManifest.CurrentSchema,
-            Name = AppConfig.RepositoryName,
+            Name = Library.Name,
             Database = DatabaseManifest.DatabaseFileName,
             PublishedAt = DateTimeOffset.Now.ToString("O"),
             Sha256 = DatabaseManifest.ComputeSha256(snapshotPath)
@@ -143,6 +146,15 @@ public partial class IPFSService
 
         progress?.Report("正在上传数据库快照…");
         return await IPFSHttpAPI.UploadFolderAsync(PublishDirectoryPath, progress: progress, token: token);
+    }
+
+    /// <summary>发布成功后回写该库的最近发布目录 CID 与时间（仅展示与删库解固定用）</summary>
+    void SavePublishedState(string? folderCid)
+    {
+        if (string.IsNullOrWhiteSpace(folderCid)) return;
+        Library.LastPublishedCid = folderCid;
+        Library.LastPublishedAt = DateTimeOffset.Now.ToString("O");
+        AppConfig.SaveLibraryPublishState(Library);
     }
 
     /// <summary>结束后台发布任务；在途请求随取消令牌一起中止</summary>

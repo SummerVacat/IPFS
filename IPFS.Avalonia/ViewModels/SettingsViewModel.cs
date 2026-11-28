@@ -1,4 +1,5 @@
 ﻿using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -25,6 +26,12 @@ public sealed record SharedAlbumItem(string Name, string Source, string Cid)
 /// <param name="Hint">内容线索：首项名称及条目数</param>
 public sealed record OrphanPinItem(string Cid, string SizeText, string Hint);
 
+/// <summary>设置页 IPNS 密钥行：密钥名、IPNS 地址与当前绑定的本地库名</summary>
+/// <param name="Name">节点上的密钥名</param>
+/// <param name="Id">IPNS 地址</param>
+/// <param name="BoundLibrary">绑定该密钥的本地库名；未绑定或冲突时为提示文本</param>
+public sealed record IpnsKeyItem(string Name, string Id, string BoundLibrary);
+
 /// <summary>
 /// 设置页视图模型：管理 API/网关/数据库位置、数据仓库名称、IPNS 订阅与定时更新，
 /// 并提供连接测试、CID 查询、运行日志等诊断工具。
@@ -34,10 +41,11 @@ public partial class SettingsViewModel : PageViewModelBase
     /// <summary>测试连接的超时时间，避免节点无响应时一直等待</summary>
     static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
 
-    /// <summary>本次启动实际使用的数据库路径，用于判断保存后是否需要重启</summary>
-    readonly string startupDatabasePath;
+    /// <summary>本次启动的数据根目录，用于判断保存后是否需要重启</summary>
+    readonly string startupRootFolder;
 
-    readonly IPFSService ipfs;
+    readonly LibraryService libraries;
+    readonly RepositoryService repository;
     readonly SubscriptionService subscriptions;
     readonly SubscriptionUpdateScheduler updateScheduler;
 
@@ -52,19 +60,10 @@ public partial class SettingsViewModel : PageViewModelBase
     [ObservableProperty]
     private string gatewayBaseUrl;
 
-    /// <summary>数据根目录：数据库、订阅缓存与发布暂存都放在这里，支持相对或绝对路径</summary>
+    /// <summary>数据根目录：本地库、订阅缓存与发布暂存都放在这里，支持相对或绝对路径</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DatabaseFilePath))]
+    [NotifyPropertyChangedFor(nameof(DataRootPath))]
     private string rootFolderName;
-
-    /// <summary>数据库文件名</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DatabaseFilePath))]
-    private string databaseFileName;
-
-    /// <summary>数据仓库名称：发布 IPNS 时写入 manifest</summary>
-    [ObservableProperty]
-    private string repositoryName;
 
     [ObservableProperty]
     private string apiTestResult = "未测试";
@@ -75,18 +74,18 @@ public partial class SettingsViewModel : PageViewModelBase
     [ObservableProperty]
     private string saveMessage = string.Empty;
 
-    /// <summary>数据库完整路径，随目录与文件名实时变化</summary>
-    public string DatabaseFilePath
+    /// <summary>数据根目录完整路径，随输入实时变化</summary>
+    public string DataRootPath
     {
         get
         {
             try
             {
-                return Path.GetFullPath(Path.Combine(RootFolderName, DatabaseFileName), AppContext.BaseDirectory);
+                return Path.GetFullPath(RootFolderName, AppContext.BaseDirectory);
             }
             catch (Exception e)
             {
-                AppLog.Error(e, "计算数据库路径失败");
+                AppLog.Error(e, "计算数据根目录失败");
                 return RootFolderName;
             }
         }
@@ -103,29 +102,31 @@ public partial class SettingsViewModel : PageViewModelBase
 
     #region IPNS 密钥状态
 
-    /// <summary>IPFS 节点上的 IPNS 密钥列表（名称 + ID）</summary>
-    public ObservableCollection<IPNSData> IpnsKeys { get; } = [];
-
-    /// <summary>发布密钥下拉选项（密钥名）</summary>
-    public ObservableCollection<string> PublishKeyOptions { get; } = [];
-
-    /// <summary>当前选择的发布密钥；切换后立即校验并保存</summary>
-    [ObservableProperty]
-    private string? selectedPublishKey;
+    /// <summary>IPFS 节点上的 IPNS 密钥列表（含绑定的本地库，只读展示）</summary>
+    public ObservableCollection<IpnsKeyItem> IpnsKeys { get; } = [];
 
     [ObservableProperty]
     private string ipnsMessage = string.Empty;
 
-    /// <summary>当前发布密钥的名称与 IPNS 地址，常显在下拉框下方</summary>
-    [ObservableProperty]
-    private string currentPublishKeyText = string.Empty;
-
-    /// <summary>IPNS 密钥列表是否已成功加载，用于区分"未加载"与"节点上不存在"</summary>
-    bool ipnsLoaded;
+    /// <summary>最近一次成功读取的密钥原始数据，用于绑定关系变化时本地重建列表</summary>
+    List<IPNSData> loadedKeys = [];
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RefreshIpnsCommand))]
     private bool isLoadingIpns;
+
+    #endregion
+
+    #region 本地库状态
+
+    /// <summary>本地库列表，直接绑定库管理器的集合</summary>
+    public ObservableCollection<LocalLibrary> Libraries => libraries.Libraries;
+
+    /// <summary>库发布目标下拉选项（节点密钥名）</summary>
+    public ObservableCollection<string> LibraryKeyOptions { get; } = [];
+
+    /// <summary>至少保留一个本地库，只剩一个时禁用删除</summary>
+    public bool CanDeleteLibrary => Libraries.Count > 1;
 
     #endregion
 
@@ -172,32 +173,52 @@ public partial class SettingsViewModel : PageViewModelBase
 
     #endregion
 
-    public SettingsViewModel(PageContext context, IPFSService ipfs, SubscriptionService subscriptions,
-        SubscriptionUpdateScheduler updateScheduler) : base(context)
+    public SettingsViewModel(PageContext context, LibraryService libraries, RepositoryService repository,
+        SubscriptionService subscriptions, SubscriptionUpdateScheduler updateScheduler) : base(context)
     {
-        this.ipfs = ipfs;
+        this.libraries = libraries;
+        this.repository = repository;
         this.subscriptions = subscriptions;
         this.updateScheduler = updateScheduler;
-        startupDatabasePath = AppConfig.DatabaseFilePath;
+        startupRootFolder = AppConfig.RootFolder;
 
         initializing = true;
         apiBaseUrl = AppConfig.ApiBaseUrl;
         gatewayBaseUrl = AppConfig.GatewayBaseUrl;
         rootFolderName = AppConfig.RootFolderName;
-        databaseFileName = AppConfig.DatabaseFileName;
-        repositoryName = AppConfig.RepositoryName;
-        selectedPublishKey = AppConfig.PublishKeyName;
-        //先放入配置里的密钥：节点未连接或 key/list 尚未返回时，下拉框也要有值可显示
-        PublishKeyOptions.Add(AppConfig.PublishKeyName);
-        currentPublishKeyText = AppConfig.PublishKeyName;
         autoUpdateEnabled = AppConfig.AutoUpdateEnabled;
         selectedAutoUpdateOption = AutoUpdateOptions.FirstOrDefault(
             option => option.Minutes == AppConfig.AutoUpdateIntervalMinutes) ?? AutoUpdateOptions[2];
         initializing = false;
 
+        //先放入各库当前密钥：节点未连接或 key/list 尚未返回时下拉框也要有值可显示
+        foreach (var name in Libraries.Select(lib => lib.PublishKeyName).Distinct(StringComparer.OrdinalIgnoreCase))
+            LibraryKeyOptions.Add(name);
+
         //订阅集合变化时刷新"更新全部订阅"的可用性
-        Subscriptions.CollectionChanged += (_, _) => UpdateAllSubscriptionsCommand.NotifyCanExecuteChanged();
+        Subscriptions.CollectionChanged += OnSubscriptionsCollectionChanged;
+        Libraries.CollectionChanged += OnLibrariesCollectionChanged;
+        libraries.LibrariesChanged += OnLibrariesChanged;
     }
+
+    /// <summary>页面释放：解除对共享服务事件的订阅，避免每次进入设置页累积处理器</summary>
+    public override void Dispose()
+    {
+        if (disposed) return;
+        Subscriptions.CollectionChanged -= OnSubscriptionsCollectionChanged;
+        Libraries.CollectionChanged -= OnLibrariesCollectionChanged;
+        libraries.LibrariesChanged -= OnLibrariesChanged;
+        base.Dispose();
+    }
+
+    void OnSubscriptionsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        UpdateAllSubscriptionsCommand.NotifyCanExecuteChanged();
+
+    void OnLibrariesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        OnPropertyChanged(nameof(CanDeleteLibrary));
+
+    /// <summary>库增删改后刷新密钥绑定关系</summary>
+    void OnLibrariesChanged(object? sender, EventArgs e) => RefreshIpnsBindings();
 
     /// <summary>进入页面时自动加载 IPNS 列表与本机分享状态</summary>
     public override async Task InitializeAsync()
@@ -213,31 +234,32 @@ public partial class SettingsViewModel : PageViewModelBase
         try
         {
             var keys = await IPFSHttpAPI.GetIPNSAsync();
-            IpnsKeys.Clear();
-            foreach (var key in keys)
-                IpnsKeys.Add(key);
+            loadedKeys = keys;
 
-            //发布密钥选项来自 key/list；当前配置的密钥若已不存在也保留展示，由保存时提示
-            PublishKeyOptions.Clear();
-            foreach (var key in keys)
-                PublishKeyOptions.Add(key.Name);
-            if (!PublishKeyOptions.Contains(AppConfig.PublishKeyName))
-                PublishKeyOptions.Add(AppConfig.PublishKeyName);
+            //下拉选项来自 key/list；库当前绑定的密钥即使节点上不存在也保留，避免选项丢失。
+            //原地增删而不是整体清空，避免已绑定的 SelectedItem 被清成空白。
+            var names = keys.Select(key => key.Name)
+                .Concat(Libraries.Select(lib => lib.PublishKeyName))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            foreach (var existing in LibraryKeyOptions.ToList())
+            {
+                if (!names.Any(name => string.Equals(name, existing, StringComparison.OrdinalIgnoreCase)))
+                    LibraryKeyOptions.Remove(existing);
+            }
+            foreach (var name in names)
+            {
+                if (!LibraryKeyOptions.Any(existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase)))
+                    LibraryKeyOptions.Add(name);
+            }
 
-            initializing = true;
-            //重建选项时 ComboBox 会清空选中项，而字段值没变不会触发通知，先置空再赋值强制同步一次
-            SelectedPublishKey = null;
-            SelectedPublishKey = AppConfig.PublishKeyName;
-            initializing = false;
-
-            ipnsLoaded = true;
-            RefreshCurrentPublishKeyText();
-            IpnsMessage = $"共 {keys.Count} 个 IPNS 密钥。";
+            RefreshIpnsBindings();            IpnsMessage = $"共 {keys.Count} 个 IPNS 密钥。";
         }
         catch (Exception ex)
         {
             AppLog.Error(ex, "加载IPNS密钥失败");
-            RefreshCurrentPublishKeyText();
+            RefreshIpnsBindings();
             IpnsMessage = $"加载失败：{ex.Message}";
             Log.Append($"IPNS 加载失败：{ex.Message}");
         }
@@ -250,99 +272,163 @@ public partial class SettingsViewModel : PageViewModelBase
     bool CanRefreshIpns() => !IsLoadingIpns;
 
     [RelayCommand]
-    async Task CopyIpnsAsync(IPNSData? key)
+    async Task CopyIpnsAsync(IpnsKeyItem? key)
     {
         if (key == null) return;
         await Dialogs.CopyToClipboardAsync(key.Id);
         IpnsMessage = $"已复制 [{key.Name}] 的 IPNS ID 到剪贴板。";
     }
 
-    /// <summary>复制订阅源分享文本：名称、IPNS 地址、库 CID 与使用提示</summary>
+    /// <summary>按当前库绑定关系重建密钥列表（不访问网络），改名、改发布目标、删库后调用</summary>
+    void RefreshIpnsBindings()
+    {
+        IpnsKeys.Clear();
+        foreach (var key in loadedKeys)
+        {
+            var bound = Libraries
+                .Where(lib => string.Equals(lib.PublishKeyName, key.Name, StringComparison.OrdinalIgnoreCase))
+                .Select(lib => lib.Name)
+                .ToList();
+            var text = bound.Count switch
+            {
+                0 => "未绑定",
+                1 => bound[0],
+                _ => $"多库冲突：{string.Join("、", bound)}"
+            };
+            IpnsKeys.Add(new IpnsKeyItem(key.Name, key.Id, text));
+        }
+    }
+
+    #endregion
+
+    #region 本地库命令
+
+    /// <summary>设置页点击库名改名（与左栏右键改名等价）</summary>
     [RelayCommand]
-    async Task CopyShareTextAsync()
+    async Task RenameLibraryAsync(LocalLibrary? library)
     {
-        var name = SelectedPublishKey ?? AppConfig.PublishKeyName;
-        var key = IpnsKeys.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
-        if (string.IsNullOrEmpty(key?.Id))
-        {
-            IpnsMessage = ipnsLoaded
-                ? $"节点上不存在发布密钥[{name}]，无法生成分享文本。"
-                : "IPNS 密钥尚未加载，无法生成分享文本。";
-            return;
-        }
+        if (library == null) return;
 
-        var cid = await ResolvePublishCidAsync(key.Id);
-        var lines = new[]
-        {
-            "IPFS 专辑订阅源",
-            $"名称：{AppConfig.RepositoryName}",
-            $"地址：{key.Id}",
-            $"库 CID：{cid ?? "（尚未发布或无法解析）"}",
-            $"生成时间：{DateTime.Now:yyyy-MM-dd HH:mm}",
-            "提示：粘贴地址可订阅并跟随更新；粘贴库 CID 则固定为该版本快照。IPNS 记录默认 24 小时过期，过期后需重新发布才能解析。"
-        };
-        await Dialogs.CopyToClipboardAsync(string.Join(Environment.NewLine, lines));
-        IpnsMessage = cid == null
-            ? "已复制分享文本（库 CID 暂时无法解析，订阅者只能按 IPNS 订阅）。"
-            : "已复制分享文本，可直接发给订阅者。";
-    }
+        var result = await Dialogs.EditLibraryAsync(
+            $"重命名本地库[{library.Name}]",
+            library.Name,
+            null,
+            [],
+            name => LibraryService.ValidateName(name, library.Id));
+        if (result == null) return;
 
-    /// <summary>解析发布密钥当前指向的库 CID；解析不到时返回 null（不影响分享文本生成）</summary>
-    static async Task<string?> ResolvePublishCidAsync(string ipnsId)
-    {
-        try
-        {
-            var path = await IPFSHttpAPI.ResolveIPNSAsync(ipnsId);
-            if (string.IsNullOrWhiteSpace(path)) return null;
-            var value = path.Trim();
-            if (value.StartsWith("/ipfs/", StringComparison.OrdinalIgnoreCase))
-                value = value[6..];
-            return value.Trim('/');
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "解析发布 CID 失败");
-            return null;
-        }
-    }
-
-    /// <summary>按当前选中的密钥名从已加载列表取 IPNS 地址；取不到时标明原因</summary>
-    void RefreshCurrentPublishKeyText()
-    {
-        var name = SelectedPublishKey ?? AppConfig.PublishKeyName;
-        var id = IpnsKeys.FirstOrDefault(
-            item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase))?.Id;
-        CurrentPublishKeyText = id != null
-            ? $"{name} · {id}"
-            : ipnsLoaded
-                ? $"{name}（节点上不存在该密钥）"
-                : $"{name}（IPNS 地址未加载）";
-    }
-    
-    partial void OnSelectedPublishKeyChanged(string? value)
-    {
-        if (initializing || string.IsNullOrWhiteSpace(value)) return;
-        RefreshCurrentPublishKeyText();
-        _ = SavePublishKeyAsync(value);
-    }
-
-    /// <summary>校验并保存发布密钥；不存在时回退到原选择</summary>
-    async Task SavePublishKeyAsync(string name)
-    {
-        var error = await AppConfig.SavePublishKeyAsync(name);
+        var error = libraries.Rename(library, result.Name);
         if (error != null)
         {
-            IpnsMessage = error;
             Log.Append(error);
-            initializing = true;
-            SelectedPublishKey = AppConfig.PublishKeyName;
-            initializing = false;
-            RefreshCurrentPublishKeyText();
+            return;
+        }
+        RefreshIpnsBindings();
+        Log.Append($"本地库已重命名为[{library.Name}]。");
+    }
+
+    /// <summary>
+    /// 切换某库的发布目标（设置页行内下拉与左栏右键等价）。
+    /// 返回 false 时界面应把下拉框恢复为库的当前值。
+    /// </summary>
+    public async Task<bool> ChangeLibraryKeyAsync(LocalLibrary? library, string? keyName)
+    {
+        if (library == null || string.IsNullOrWhiteSpace(keyName)) return false;
+
+        var error = await libraries.SetPublishKeyAsync(library, keyName);
+        if (error != null)
+        {
+            Log.Append(error);
+            return false;
+        }
+
+        if (!LibraryKeyOptions.Contains(library.PublishKeyName))
+            LibraryKeyOptions.Add(library.PublishKeyName);
+        RefreshIpnsBindings();
+
+        if (await Dialogs.ConfirmAsync("发布到 IPNS",
+                $"是否立即把本地库[{library.Name}]的数据库发布到 IPNS[{library.PublishKeyName}]？"))
+            await PublishLibraryAsync(library);
+        return true;
+    }
+
+    /// <summary>立即发布指定库</summary>
+    public async Task PublishLibraryAsync(LocalLibrary library)
+    {
+        IsBusy = true;
+        try
+        {
+            await libraries.GetInitializedAsync(library, Log.Progress);
+            await libraries.GetService(library).PublishDatabaseAsync(library.Name, Log.Progress);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(ex, "发布本地库失败");
+            Log.Append($"发布本地库[{library.Name}]失败：{ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>删除本地库（至少保留一个；删除前确认专辑数量与善后说明）</summary>
+    [RelayCommand]
+    async Task DeleteLibraryAsync(LocalLibrary? library)
+    {
+        if (library == null) return;
+        if (!CanDeleteLibrary)
+        {
+            Log.Append("至少保留一个本地库，无法删除。");
             return;
         }
 
-        IpnsMessage = $"发布密钥已设为[{AppConfig.PublishKeyName}]，下次发布时生效。";
-        RefreshCurrentPublishKeyText();
+        var albumCount = await libraries.GetAlbumCountAsync(library);
+        if (!await Dialogs.ConfirmAsync("删除本地库",
+                $"确定删除本地库「{library.Name}」？\n" +
+                $"库内 {albumCount} 个专辑的本地记录与数据库文件将被删除，操作不可撤销。\n" +
+                "将解除该库发布目录的固定；已发布内容在其他节点上仍可访问，但本机不再为其提供内容。"))
+            return;
+
+        IsBusy = true;
+        try
+        {
+            var (_, message) = await libraries.DeleteAsync(library, Log.Progress);
+            Log.Append(message);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>打开本地库目录</summary>
+    [RelayCommand]
+    void OpenLibraryFolder(LocalLibrary? library)
+    {
+        if (library == null) return;
+        try
+        {
+            Directory.CreateDirectory(library.DirectoryPath);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{library.DirectoryPath}\"")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(ex, "打开本地库目录失败");
+            Log.Append($"打开目录失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>复制最近一次发布的库目录 CID</summary>
+    [RelayCommand]
+    async Task CopyLibraryCidAsync(LocalLibrary? library)
+    {
+        if (library == null || string.IsNullOrWhiteSpace(library.LastPublishedCid)) return;
+        await Dialogs.CopyToClipboardAsync(library.LastPublishedCid);
+        IpnsMessage = $"已复制本地库[{library.Name}]的发布 CID。";
     }
 
     #endregion
@@ -535,7 +621,7 @@ public partial class SettingsViewModel : PageViewModelBase
         try
         {
             Log.SetStatus("正在清理未固定数据…");
-            succeeded = await ipfs.CleanupRepositoryAsync(Log.Progress);
+            succeeded = await repository.CleanupRepositoryAsync(Log.Progress);
             RepoMessage = succeeded ? "清理完成，详见运行日志。" : "清理失败，详见运行日志。";
         }
         finally
@@ -686,12 +772,14 @@ public partial class SettingsViewModel : PageViewModelBase
             if (!entry.From.Contains(from)) entry.From.Add(from);
         }
 
-        foreach (var album in ipfs.AlbumDict.Values)
-            Add(album, "本地");
+        //全部本地库（不只激活库）：删除课程等工作只影响本机，不代表其他库没有固定
+        var localAlbums = await libraries.GetAllLocalAlbumsAsync();
+        foreach (var (library, album) in localAlbums)
+            Add(album, $"本地/{library.Name}");
 
         //数据库根 CID 也是固定项，但不属于任何专辑，不能出现在可解除列表里
         var knownRoots = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var album in ipfs.AlbumDict.Values)
+        foreach (var (_, album) in localAlbums)
             if (!string.IsNullOrWhiteSpace(album.Hash)) knownRoots.Add(album.Hash);
 
         foreach (var sub in subscriptions.Subscriptions.ToList())
@@ -883,10 +971,7 @@ public partial class SettingsViewModel : PageViewModelBase
     {
         try
         {
-            var folder = Path.GetDirectoryName(DatabaseFilePath);
-            if (string.IsNullOrEmpty(folder))
-                folder = Path.GetFullPath(RootFolderName, AppContext.BaseDirectory);
-
+            var folder = DataRootPath;
             Directory.CreateDirectory(folder);
             Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
         }
@@ -897,14 +982,11 @@ public partial class SettingsViewModel : PageViewModelBase
         }
     }
 
-    /// <summary>校验并保存配置；API 与网关立即生效，数据库路径需重启</summary>
+    /// <summary>校验并保存配置；API 与网关立即生效，数据根目录需重启</summary>
     [RelayCommand]
     void Save()
     {
-        AppConfig.SaveRepositoryName(RepositoryName);
-        RepositoryName = AppConfig.RepositoryName;
-
-        var error = AppConfig.TrySave(ApiBaseUrl, GatewayBaseUrl, RootFolderName, DatabaseFileName);
+        var error = AppConfig.TrySave(ApiBaseUrl, GatewayBaseUrl, RootFolderName);
         if (error != null)
         {
             SaveMessage = error;
@@ -915,15 +997,14 @@ public partial class SettingsViewModel : PageViewModelBase
         ApiBaseUrl = AppConfig.ApiBaseUrl;
         GatewayBaseUrl = AppConfig.GatewayBaseUrl;
         RootFolderName = AppConfig.RootFolderName;
-        DatabaseFileName = AppConfig.DatabaseFileName;
 
-        SaveMessage = startupDatabasePath == AppConfig.DatabaseFilePath
+        SaveMessage = string.Equals(startupRootFolder, AppConfig.RootFolder, StringComparison.OrdinalIgnoreCase)
             ? "设置已保存，API 与网关已立即生效。"
             : "设置已保存；数据根目录将在重启程序后生效。";
         Log.Append(SaveMessage);
     }
 
-    /// <summary>恢复默认配置并同步到界面</summary>
+    /// <summary>恢复默认配置并同步到界面（本地库涉及磁盘数据，不在重置范围内）</summary>
     [RelayCommand]
     void ResetDefaults()
     {
@@ -931,8 +1012,6 @@ public partial class SettingsViewModel : PageViewModelBase
         ApiBaseUrl = AppConfig.ApiBaseUrl;
         GatewayBaseUrl = AppConfig.GatewayBaseUrl;
         RootFolderName = AppConfig.RootFolderName;
-        DatabaseFileName = AppConfig.DatabaseFileName;
-        RepositoryName = AppConfig.RepositoryName;
 
         //订阅已清空：同步界面集合，首页左栏会随之刷新
         Subscriptions.Clear();
@@ -941,12 +1020,10 @@ public partial class SettingsViewModel : PageViewModelBase
         AutoUpdateEnabled = AppConfig.AutoUpdateEnabled;
         SelectedAutoUpdateOption = AutoUpdateOptions.FirstOrDefault(
             option => option.Minutes == AppConfig.AutoUpdateIntervalMinutes) ?? AutoUpdateOptions[2];
-        SelectedPublishKey = AppConfig.PublishKeyName;
         initializing = false;
-        RefreshCurrentPublishKeyText();
         updateScheduler.Reconfigure();
 
-        SaveMessage = "已恢复默认设置。";
+        SaveMessage = "已恢复默认设置（本地库保持不变）。";
         Log.Append(SaveMessage);
     }
 

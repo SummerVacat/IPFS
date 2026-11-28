@@ -24,6 +24,21 @@
                       IsVisible="{Binding IsDeleteMenuVisible}" />
         </ContextMenu>
 
+        <!-- 左栏数据源右键菜单：本地库条目显示管理项，订阅条目仅保留新建入口 -->
+        <ContextMenu x:Key="SourceMenu" x:DataType="vm:HomeViewModel" Opening="SourceMenuOpening">
+            <MenuItem Header="新建本地库" Command="{Binding CreateLibraryCommand}" />
+            <MenuItem Header="重命名" Command="{Binding RenameLibraryCommand}"
+                      IsVisible="{Binding IsMenuOnLocalLibrary}" />
+            <MenuItem Header="发布到 IPNS" Tag="publish"
+                      IsVisible="{Binding IsMenuOnLocalLibrary}" />
+            <MenuItem Header="复制分享文本" Command="{Binding CopyLibraryShareTextCommand}"
+                      IsVisible="{Binding IsMenuOnLocalLibrary}" />
+            <MenuItem Header="打开目录" Command="{Binding OpenLibraryFolderCommand}"
+                      IsVisible="{Binding IsMenuOnLocalLibrary}" />
+            <MenuItem Header="删除本地库" Command="{Binding DeleteLibraryCommand}"
+                      IsVisible="{Binding IsMenuOnLocalLibrary}" />
+        </ContextMenu>
+
         <!-- 网格视图卡片 -->
         <DataTemplate x:Key="AlbumCardTemplate" x:DataType="vm:AlbumItemViewModel">
             <Button Command="{Binding OpenCommand}"
@@ -166,7 +181,8 @@
                          Background="Transparent" BorderThickness="0" Margin="4,2,4,6">
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:AlbumSource">
-                            <StackPanel Orientation="Horizontal" Spacing="8" ToolTip.Tip="{Binding Name}">
+                            <StackPanel Orientation="Horizontal" Spacing="8" ToolTip.Tip="{Binding Name}"
+                                        ContextMenu="{StaticResource SourceMenu}">
                                 <PathIcon Data="{StaticResource IconDatabase}" Width="14" Height="14"
                                           IsVisible="{Binding IsLocal}" />
                                 <PathIcon Data="{StaticResource IconCloud}" Width="14" Height="14"

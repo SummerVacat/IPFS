@@ -53,6 +53,105 @@ public sealed class DialogService(TopLevel owner) : IDialogService
             await clipboard.SetValueAsync(DataFormat.Text, text);
     }
 
+    public async Task<LibraryEditResult?> EditLibraryAsync(
+        string title,
+        string initialName,
+        string? initialPublishKeyName,
+        IReadOnlyList<string> publishKeyOptions,
+        Func<string, string?>? validateName)
+    {
+        LibraryEditResult? result = null;
+        var nameBox = new TextBox
+        {
+            Text = initialName,
+            PlaceholderText = "本地库名称（最多 32 个字符）"
+        };
+        var errorBlock = new TextBlock
+        {
+            Foreground = Brushes.OrangeRed,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false
+        };
+
+        var panel = new StackPanel { Margin = new Thickness(20), Spacing = 10 };
+        panel.Children.Add(new TextBlock { Text = "本地库名称" });
+        panel.Children.Add(nameBox);
+
+        ComboBox? keyBox = null;
+        if (publishKeyOptions.Count > 0)
+        {
+            panel.Children.Add(new TextBlock { Text = "发布到 IPNS 密钥" });
+            keyBox = new ComboBox
+            {
+                ItemsSource = publishKeyOptions.ToList(),
+                SelectedItem = initialPublishKeyName,
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            panel.Children.Add(keyBox);
+        }
+        panel.Children.Add(errorBlock);
+
+        var okButton = new Button
+        {
+            Content = "确定",
+            MinWidth = 80,
+            IsDefault = true,
+            HorizontalContentAlignment = HorizontalAlignment.Center
+        };
+        var cancelButton = new Button
+        {
+            Content = "取消",
+            MinWidth = 80,
+            IsCancel = true,
+            HorizontalContentAlignment = HorizontalAlignment.Center
+        };
+        panel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+            Children = { cancelButton, okButton }
+        });
+
+        void Validate()
+        {
+            var error = validateName?.Invoke(nameBox.Text ?? string.Empty);
+            okButton.IsEnabled = error == null;
+            errorBlock.Text = error ?? string.Empty;
+            errorBlock.IsVisible = error != null;
+        }
+
+        nameBox.TextChanged += (_, _) => Validate();
+        Validate();
+
+        var dialog = new Window
+        {
+            Title = title,
+            Width = 400,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = panel
+        };
+
+        okButton.Click += (_, _) =>
+        {
+            var error = validateName?.Invoke(nameBox.Text ?? string.Empty);
+            if (error != null)
+            {
+                errorBlock.Text = error;
+                errorBlock.IsVisible = true;
+                return;
+            }
+            result = new LibraryEditResult(nameBox.Text?.Trim() ?? string.Empty, keyBox?.SelectedItem as string);
+            dialog.Close();
+        };
+        cancelButton.Click += (_, _) => dialog.Close();
+
+        await dialog.ShowDialog(window);
+        return result;
+    }
+
     public async Task<bool> ConfirmAsync(string title, string message)
     {
         bool confirmed = false;
