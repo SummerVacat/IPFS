@@ -36,6 +36,22 @@ public partial class HomeView : UserControl
         vm.MenuSource = source;
 
         var menu = new ContextMenu();
+        if (source.Subscription is { } sub)
+        {
+            var update = new MenuItem
+            {
+                Header = "更新订阅",
+                Command = vm.UpdateSubscriptionCommand,
+                CommandParameter = sub,
+                IsEnabled = !sub.IsSnapshot
+            };
+            ToolTip.SetTip(update, sub.IsSnapshot
+                ? "快照订阅不跟随更新，如需新版本请重新订阅新的 CID。"
+                : "从 IPNS 解析并下载最新版本");
+            menu.Items.Add(update);
+            menu.Items.Add(new Separator());
+        }
+
         menu.Items.Add(new MenuItem { Header = "新建本地库", Command = vm.CreateLibraryCommand });
         if (source.Library is { } library)
         {

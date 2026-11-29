@@ -178,10 +178,12 @@ public partial class HomeViewModel : PageViewModelBase
         uploadCts = cts;
         IsUploading = true;
         IsBusy = true;
+        var succeeded = false;
         try
         {
             Log.SetStatus($"上传 {Path.GetFileName(path)} …");
             await service.UploadAsync(path, Log.Progress, cts.Token);
+            succeeded = true;
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -200,6 +202,7 @@ public partial class HomeViewModel : PageViewModelBase
             IsUploading = false;
             RefreshAlbums();
             Log.Append($"列表已刷新，共 {Albums.Count} 个专辑。");
+            if (succeeded) Log.SetStatus($"上传完成：{Path.GetFileName(path)}");
             IsBusy = false;
         }
     }
@@ -242,6 +245,32 @@ public partial class HomeViewModel : PageViewModelBase
         {
             AppLog.Error(ex, "刷新专辑列表失败");
             Log.Append(ex.Message);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>左栏订阅右键「更新订阅」：解析 IPNS 并按需下载新版本</summary>
+    [RelayCommand]
+    async Task UpdateSubscriptionAsync(IpnsSubscription? sub)
+    {
+        if (sub == null || IsBusy) return;
+
+        IsBusy = true;
+        try
+        {
+            Log.SetStatus($"正在更新订阅[{sub.Name}]…");
+            var (ok, message) = await subscriptions.UpdateAsync(sub, Log.Progress);
+            Log.Append($"[{sub.Name}] {message}");
+            Log.SetStatus(ok ? "订阅更新完成" : "订阅更新失败");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(ex, "更新订阅失败");
+            Log.Append($"更新订阅[{sub.Name}]失败：{ex.Message}");
+            Log.SetStatus("订阅更新失败");
         }
         finally
         {

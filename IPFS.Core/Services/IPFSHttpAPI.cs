@@ -127,7 +127,9 @@ public class IPFSHttpAPI
                     if (resultData.Name != "")
                         resultList.Add(resultData);//文件夹上传时会有空名称的文件，表示文件夹本身，不加入列表
                     finalHash = resultData.Cid;
-                    progress?.Report($"[{resultData.Name}]  {resultData.Cid}  Finished.");
+                    progress?.Report(string.IsNullOrEmpty(resultData.Name)
+                        ? $"已写入 IPFS，根 CID：{resultData.Cid}"
+                        : $"已添加[{resultData.Name}]：{resultData.Cid}");
                 }
             }
             catch (Exception e)
