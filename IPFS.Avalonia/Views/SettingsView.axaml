@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:IPFS.ViewModels"
              xmlns:core="clr-namespace:IPFS;assembly=IPFS.Core"
@@ -13,6 +13,40 @@
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
+        <!-- 大按钮：卡片底部主要操作，与同排输入框高度对齐 -->
+        <Style Selector="Button.primary">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="MinWidth" Value="80" />
+            <Setter Property="Padding" Value="12,0" />
+        </Style>
+        <!-- 小按钮：行内与卡片标题操作 -->
+        <Style Selector="Button.small">
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinWidth" Value="64" />
+            <Setter Property="Padding" Value="8,0" />
+			<Setter Property="FontSize" Value="11" />
+			<Setter Property="Background" Value="Transparent" />
+        </Style>
+		<Style Selector="Button.small:disabled /template/ ContentPresenter#PART_ContentPresenter">
+			<Setter Property="Background" Value="Transparent" />
+		</Style>
+		<!-- 微小按钮：其他 -->
+		<Style Selector="Button.tiny">
+			<Setter Property="Height" Value="20" />
+			<Setter Property="MinWidth" Value="0" />
+			<Setter Property="Padding" Value="2,0" />
+			<Setter Property="FontSize" Value="9" />
+			<Setter Property="Background" Value="Transparent" />
+		</Style>
+        <!-- 特殊按钮：库名等行内文本按钮 -->
+        <Style Selector="Button.link">
+            <Setter Property="Height" Value="30" />
+			<Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="4,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
     </UserControl.Styles>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -20,36 +54,33 @@
 
             <TextBlock Text="设置" FontSize="20" FontWeight="Bold" />
 
-            <!-- 连接与存储配置 -->
+            <!-- API 与网关地址：内置模式只读展示仓库 config，外部模式可编辑 -->
             <Border Background="{DynamicResource CardBackgroundBrush}"
                     BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
                     CornerRadius="6" Padding="12">
                 <StackPanel Spacing="10">
-                    <TextBlock Text="连接与存储" FontWeight="SemiBold" />
+                    <TextBlock Text="API 与网关地址" FontWeight="SemiBold" />
 
-                    <Grid ColumnDefinitions="110,*,Auto" RowDefinitions="Auto,Auto,Auto"
+                    <Grid ColumnDefinitions="110,*,Auto" RowDefinitions="Auto,Auto"
                           RowSpacing="8" ColumnSpacing="8">
                         <TextBlock Text="HTTP API" Opacity="0.7" VerticalAlignment="Center" />
                         <TextBox Grid.Column="1" Text="{Binding ApiBaseUrl}"
+                                 IsEnabled="{Binding IsApiEditable}"
                                  PlaceholderText="http://localhost:5001" />
-                        <Button Grid.Column="2" Content="测试" Width="64"
+                        <Button Grid.Column="2" Content="测试" Classes="primary"
+                                IsEnabled="{Binding IsApiEditable}"
                                 Command="{Binding TestApiCommand}" />
 
                         <TextBlock Grid.Row="1" Text="视频网关" Opacity="0.7" VerticalAlignment="Center" />
                         <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding GatewayBaseUrl}"
+                                 IsEnabled="{Binding IsApiEditable}"
                                  PlaceholderText="http://localhost:8080" />
-                        <Button Grid.Row="1" Grid.Column="2" Content="测试" Width="64"
+                        <Button Grid.Row="1" Grid.Column="2" Content="测试" Classes="primary"
+                                IsEnabled="{Binding IsApiEditable}"
                                 Command="{Binding TestGatewayCommand}" />
-
-                        <TextBlock Grid.Row="2" Text="数据根目录" Opacity="0.7" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding RootFolderName}"
-                                 PlaceholderText="Data" />
-                        <Button Grid.Row="2" Grid.Column="2" Content="打开" Width="64"
-                                Command="{Binding OpenRootFolderCommand}"
-                                ToolTip.Tip="在资源管理器中查看数据根目录" />
                     </Grid>
 
-                    <TextBlock Text="{Binding DataRootPath}" FontSize="11" Opacity="0.6"
+                    <TextBlock Text="{Binding EndpointSourceNote}" FontSize="12" Opacity="0.6"
                                TextWrapping="Wrap" />
                     <TextBlock Text="{Binding ApiTestResult}" FontSize="12" Opacity="0.75"
                                TextWrapping="Wrap" />
@@ -57,13 +88,13 @@
                                TextWrapping="Wrap" />
 
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <Button Content="保存设置" Command="{Binding SaveCommand}" />
-                        <Button Content="恢复默认" Command="{Binding ResetDefaultsCommand}" />
+                        <Button Content="保存设置" Classes="primary" Command="{Binding SaveCommand}" />
+                        <Button Content="恢复默认" Classes="primary" Command="{Binding ResetDefaultsCommand}" />
                         <TextBlock Text="{Binding SaveMessage}" VerticalAlignment="Center"
                                    FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
                     </StackPanel>
 
-                    <TextBlock Text="API 与网关保存后立即生效；数据根目录变更需重启程序。" FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
+                    <TextBlock Text="API 与网关保存后立即生效。" FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
 
@@ -83,8 +114,7 @@
                                         BorderThickness="0,0,0,1" Padding="0,6">
                                     <Grid ColumnDefinitions="170,150,*,Auto" RowDefinitions="Auto,Auto"
                                           RowSpacing="4" ColumnSpacing="8">
-                                        <Button Content="{Binding Name}" HorizontalAlignment="Left"
-                                                Background="Transparent" Padding="2,0"
+                                        <Button Content="{Binding Name}" Classes="link"
                                                 Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).RenameLibraryCommand}"
                                                 CommandParameter="{Binding}"
                                                 ToolTip.Tip="点击重命名（不搬动磁盘文件）" />
@@ -98,18 +128,18 @@
                                                    TextTrimming="CharacterEllipsis"
                                                    ToolTip.Tip="{Binding DirectoryPath}" />
                                         <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6">
-                                            <Button Content="打开" Width="56"
+                                            <Button Content="打开" Classes="small"
                                                     Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).OpenLibraryFolderCommand}"
                                                     CommandParameter="{Binding}" />
-                                            <Button Content="删除" Width="56"
+                                            <Button Content="删除" Classes="small"
                                                     IsEnabled="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).CanDeleteLibrary}"
                                                     Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).DeleteLibraryCommand}"
                                                     CommandParameter="{Binding}" />
                                         </StackPanel>
 
                                         <StackPanel Grid.Row="1" Grid.ColumnSpan="4" Orientation="Horizontal" Spacing="8">
-                                            <TextBlock Text="{Binding PublishStateText}" FontSize="11" Opacity="0.6" />
-                                            <Button Content="复制发布 CID" FontSize="11" Padding="4,0"
+                                            <TextBlock Text="{Binding PublishStateText}" FontSize="11" VerticalAlignment="Center" Opacity="0.6" />
+                                            <Button Content="复制发布 CID" Classes="tiny"
                                                     IsVisible="{Binding LastPublishedCid, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"
                                                     Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).CopyLibraryCidCommand}"
                                                     CommandParameter="{Binding}" />
@@ -128,11 +158,17 @@
                     CornerRadius="6" Padding="12">
                 <StackPanel Spacing="8">
                     <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="IPNS 密钥" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Content="刷新" Width="64" Command="{Binding RefreshIpnsCommand}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="IPNS 密钥" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Border Background="#1F4A90D9" CornerRadius="9" Padding="8,2"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding IpnsSourceText}" FontSize="11" Foreground="#3A78C2" />
+                            </Border>
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="刷新" Classes="small" Command="{Binding RefreshIpnsCommand}" />
                     </Grid>
                     <TextBlock FontSize="11" Opacity="0.6" TextWrapping="Wrap"
-                               Text="一个密钥只能绑定一个本地库；发布目标请在上方本地库列表中切换。" />
+                               Text="{Binding IpnsSourceNote}" />
                     <ItemsControl ItemsSource="{Binding IpnsKeys}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:IpnsKeyItem">
@@ -146,7 +182,7 @@
                                                FontFamily="Consolas,Menlo,monospace" FontSize="12"
                                                VerticalAlignment="Center"
                                                TextTrimming="CharacterEllipsis" />
-                                    <Button Grid.Column="3" Content="复制"  Width="64"
+                                    <Button Grid.Column="3" Content="复制" Classes="small"
                                             Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).CopyIpnsCommand}"
                                             CommandParameter="{Binding}" />
                                 </Grid>
@@ -170,7 +206,7 @@
                                  PlaceholderText="IPNS 名称/地址，或库 CID（k51…、example.com、bafy…）" />
                         <TextBox Grid.Column="1" Text="{Binding NewSubscriptionAlias}"
                                  PlaceholderText="别名（可选）" />
-                        <Button Grid.Column="2" Content="订阅" Width="64"
+                        <Button Grid.Column="2" Content="订阅" Classes="primary"
                                 Command="{Binding SubscribeCommand}" />
                     </Grid>
 
@@ -205,14 +241,14 @@
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4"
                                                     HorizontalAlignment="Right" VerticalAlignment="Center">
-                                            <Button Content="更新" Width="64" IsVisible="{Binding IsIpns}"
+                                            <Button Content="更新" Classes="small" IsVisible="{Binding IsIpns}"
                                                     Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).UpdateSubscriptionCommand}"
                                                     CommandParameter="{Binding}" />
-                                            <Button Content="恢复" Width="64" IsVisible="{Binding IsIpns}"
+                                            <Button Content="恢复" Classes="small" IsVisible="{Binding IsIpns}"
                                                     IsEnabled="{Binding HasPrevious}" ToolTip.Tip="恢复到上一版本"
                                                     Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).RestoreSubscriptionCommand}"
                                                     CommandParameter="{Binding}" />
-                                            <Button Content="取消" Width="64" 
+                                            <Button Content="取消" Classes="small"
                                                     ToolTip.Tip="取消订阅"
                                                     Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).RemoveSubscriptionCommand}"
                                                     CommandParameter="{Binding}" />
@@ -224,7 +260,7 @@
                                         <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding IpnsId}"
                                                    FontSize="11" FontFamily="Consolas,Menlo,monospace"
                                                    VerticalAlignment="Center" TextWrapping="Wrap" />
-                                        <Button Grid.Row="1" Grid.Column="2" Content="复制" Width="64" 
+                                        <Button Grid.Row="1" Grid.Column="2" Content="复制" Classes="small"
                                                 HorizontalAlignment="Right" VerticalAlignment="Center"
                                                 Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).CopySubscriptionIpnsCommand}"
                                                 CommandParameter="{Binding}" />
@@ -239,7 +275,7 @@
                                                        FontSize="11" FontFamily="Consolas,Menlo,monospace"
                                                        Opacity="0.7" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                        ToolTip.Tip="{Binding LastCid}" />
-                                            <Button Grid.Column="2" Content="复制" Width="64" 
+                                            <Button Grid.Column="2" Content="复制" Classes="small"
                                                     HorizontalAlignment="Right" VerticalAlignment="Center"
                                                     IsVisible="{Binding LastCid, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"
                                                     Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).CopySubscriptionCidCommand}"
@@ -252,7 +288,7 @@
                     </ItemsControl>
 
                     <StackPanel Orientation="Horizontal" Spacing="12">
-                        <Button Content="更新全部订阅" Command="{Binding UpdateAllSubscriptionsCommand}" />
+                        <Button Content="更新全部订阅" Classes="primary" Command="{Binding UpdateAllSubscriptionsCommand}" />
                         <TextBlock Text="{Binding SubscriptionMessage}" VerticalAlignment="Center"
                                    FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
                     </StackPanel>
@@ -282,117 +318,6 @@
                 </StackPanel>
             </Border>
 
-            <!-- 仓库维护：只删除未固定数据块，由用户手动触发 -->
-            <Border Background="{DynamicResource CardBackgroundBrush}"
-                    BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
-                    CornerRadius="6" Padding="12">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="仓库维护" FontWeight="SemiBold" />
-                    <TextBlock Text="删除仓库中所有未固定的数据块（预览缓存、已解除固定的远程专辑缓存等）。已固定的本地专辑不受影响；清理后这些内容本机不再提供，除非重新缓存。"
-                               FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <Button Content="{Binding CleanupRepoButtonText}"
-                                Command="{Binding CleanupRepoCommand}" />
-                        <TextBlock Text="{Binding RepoMessage}" VerticalAlignment="Center"
-                                   FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
-                    </StackPanel>
-                    <TextBlock Text="清理只删除未固定的数据块，不会在取消订阅或删除缓存时自动执行；清理可能耗时，期间请勿关闭程序。"
-                               FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-
-            <!-- 分享与连通性：只读展示本机提供的内容与网络状况，不做自动切换 -->
-            <Border Background="{DynamicResource CardBackgroundBrush}"
-                    BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
-                    CornerRadius="6" Padding="12">
-                <StackPanel Spacing="8">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="分享与连通性（只读）" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Content="刷新" Width="64"
-                                Command="{Binding RefreshShareStatusCommand}" />
-                    </Grid>
-
-                    <TextBlock Text="{Binding SharedSummary}" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding RepoSummary}" FontSize="12" Opacity="0.75" TextWrapping="Wrap"
-                               IsVisible="{Binding RepoSummary, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}" />
-
-                    <ScrollViewer Height="150" VerticalScrollBarVisibility="Auto"
-                                  IsVisible="{Binding HasSharedAlbums}">
-                        <ItemsControl ItemsSource="{Binding SharedAlbums}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SharedAlbumItem">
-                                    <Grid ColumnDefinitions="*,110,120" ColumnSpacing="8" Margin="0,2">
-                                        <TextBlock Text="{Binding Name}" FontSize="12"
-                                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
-                                        <TextBlock Grid.Column="1" Text="{Binding Source}" FontSize="11" Opacity="0.6"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <SelectableTextBlock Grid.Column="2" Text="{Binding CidShort}" FontSize="11"
-                                                             FontFamily="Consolas,Menlo,monospace" Opacity="0.6" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-
-                    <TextBlock Text="这些专辑已递归固定：只要节点保持在线，其他节点就能从本机获取；解除缓存或取消订阅后本机将不再提供。"
-                               FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
-
-                    <StackPanel Spacing="4" IsVisible="{Binding HasOrphanPins}">
-                        <TextBlock Text="其他固定项（不属于任何本地专辑或订阅，通常是远端已删除专辑留下的孤立固定）"
-                                   FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
-                        <ScrollViewer Height="100" VerticalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding OrphanPins}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:OrphanPinItem">
-                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,2">
-                                            <StackPanel Spacing="1" VerticalAlignment="Center">
-                                                <SelectableTextBlock Text="{Binding Cid}" FontSize="11"
-                                                                     FontFamily="Consolas,Menlo,monospace"
-                                                                     Opacity="0.7" TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding Hint}" FontSize="10" Opacity="0.5"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           ToolTip.Tip="{Binding Hint}" />
-                                            </StackPanel>
-                                            <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="11"
-                                                       Opacity="0.6" VerticalAlignment="Center" />
-                                            <Button Grid.Column="2" Content="解除" Width="56" Height="22"
-                                                    FontSize="11" Padding="6,0"
-                                                    Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).UnpinOrphanCommand}"
-                                                    CommandParameter="{Binding}" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </StackPanel>
-
-                    <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="0,8,0,0" />
-
-                    <TextBlock Text="网络连通性" FontWeight="SemiBold" FontSize="12" />
-                    <Grid ColumnDefinitions="60,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="4" ColumnSpacing="8">
-                        <TextBlock Text="节点 ID" FontSize="12" Opacity="0.6" VerticalAlignment="Center" />
-                        <Grid Grid.Column="1" ColumnDefinitions="*,Auto">
-                            <SelectableTextBlock Text="{Binding NodeIdText}" FontSize="11"
-                                                 FontFamily="Consolas,Menlo,monospace"
-                                                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Content="复制" Width="56" Height="22" FontSize="11"
-                                    Padding="6,0" Command="{Binding CopyNodeIdCommand}" />
-                        </Grid>
-
-                        <TextBlock Grid.Row="1" Text="连接" FontSize="12" Opacity="0.6" />
-                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PeerSummary}" FontSize="12"
-                                   Opacity="0.75" TextWrapping="Wrap" />
-
-                        <TextBlock Grid.Row="2" Text="结论" FontSize="12" Opacity="0.6" />
-                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding NetworkSummary}" FontSize="12"
-                                   Opacity="0.75" TextWrapping="Wrap" />
-                    </Grid>
-
-                    <TextBlock Text="{Binding ShareStatusMessage}" FontSize="11" Opacity="0.55" TextWrapping="Wrap"
-                               IsVisible="{Binding ShareStatusMessage, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}" />
-                </StackPanel>
-            </Border>
-
             <!-- CID 查询 -->
             <Border Background="{DynamicResource CardBackgroundBrush}"
                     BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
@@ -401,7 +326,7 @@
                     <TextBlock Text="诊断：CID 查询" FontWeight="SemiBold" />
                     <Grid ColumnDefinitions="*,Auto">
                         <TextBox Text="{Binding CidQuery}" PlaceholderText="输入文件夹 CID" />
-                        <Button Grid.Column="1" Content="查询" Margin="8,0,0,0"
+                        <Button Grid.Column="1" Content="查询" Classes="primary" Margin="8,0,0,0"
                                 Command="{Binding QueryCidCommand}" />
                     </Grid>
                     <TextBox Text="{Binding QueryResult, Mode=OneWay}" IsReadOnly="True"
@@ -417,7 +342,7 @@
                 <StackPanel Spacing="8">
                     <Grid ColumnDefinitions="*,Auto">
                         <TextBlock Text="运行日志" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Content="复制全部" Command="{Binding CopyLogCommand}" />
+                        <Button Grid.Column="1" Content="复制全部" Classes="small" Command="{Binding CopyLogCommand}" />
                     </Grid>
                     <ScrollViewer Height="260" VerticalScrollBarVisibility="Auto">
                         <ItemsControl ItemsSource="{Binding Log.LogEntries}">
@@ -437,13 +362,33 @@
                     BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
                     CornerRadius="6" Padding="12">
                 <StackPanel Spacing="8">
-                    <Grid ColumnDefinitions="*,Auto">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                         <TextBlock Text="关于" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Content="打开日志目录"
+                        <Button Grid.Column="1" Content="查看许可证" Classes="small" Margin="0,0,8,0"
+                                Command="{Binding OpenLicenseCommand}"
+                                ToolTip.Tip="用记事本打开程序目录下的 LICENSE" />
+                        <Button Grid.Column="2" Content="第三方声明" Classes="small" Margin="0,0,8,0"
+                                Command="{Binding OpenThirdPartyNoticesCommand}"
+                                ToolTip.Tip="用记事本打开 THIRD-PARTY-NOTICES.md" />
+                        <Button Grid.Column="3" Content="打开日志目录" Classes="small"
                                 Command="{Binding OpenLogFolderCommand}"
                                 ToolTip.Tip="打开 app-error.log 所在目录" />
                     </Grid>
-                    <TextBlock Text="{Binding AppVersionText}" FontSize="12" Opacity="0.75" />
+                    <TextBlock Text="{Binding AppVersionText}" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding CopyrightText}" FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding LicenseNoticeText}" FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
+
+                    <Border Height="1" Background="{DynamicResource CardBorderBrush}" />
+
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding AuthorizationStateText}" FontSize="12" />
+                            <TextBlock Text="{Binding AuthorizationHintText}" FontSize="11" Opacity="0.55"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="赞赏支持" Classes="small"
+                                Command="{Binding ShowRewardCodeCommand}" VerticalAlignment="Center" />
+                    </Grid>
                 </StackPanel>
             </Border>
 		

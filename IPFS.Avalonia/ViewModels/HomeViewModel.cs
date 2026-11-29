@@ -1,8 +1,10 @@
 ﻿using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using IPFS.Node;
 using IPFS.Services;
 
 namespace IPFS.ViewModels;
@@ -21,9 +23,13 @@ public partial class HomeViewModel : PageViewModelBase
     readonly RepositoryService repository;
     readonly SubscriptionService subscriptions;
     readonly INavigationService navigation;
+    readonly INodeStatus nodeStatus;
     readonly Func<Album, DetailViewModel> createDetail;
 
     CancellationTokenSource coverCts = new();
+
+    /// <summary>节点未就绪时封面加载被推迟；就绪后由 <see cref="INodeStatus.StateChanged"/> 补加载</summary>
+    bool coversPending;
 
     /// <summary>当前上传的取消源，未上传时为 null</summary>
     CancellationTokenSource? uploadCts;
@@ -77,11 +83,6 @@ public partial class HomeViewModel : PageViewModelBase
     [ObservableProperty]
     private AlbumSource? menuSource;
 
-    /// <summary>右键菜单是否指向本地库；订阅条目只显示"新建本地库"</summary>
-    public bool IsMenuOnLocalLibrary => MenuSource?.IsLocal ?? false;
-
-    partial void OnMenuSourceChanged(AlbumSource? value) => OnPropertyChanged(nameof(IsMenuOnLocalLibrary));
-
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SourceBarWidth))]
     [NotifyPropertyChangedFor(nameof(SourceBarToggleText))]
@@ -105,13 +106,15 @@ public partial class HomeViewModel : PageViewModelBase
     #region 构造与初始化
 
     public HomeViewModel(PageContext context, LibraryService libraries, RepositoryService repository,
-        SubscriptionService subscriptions, INavigationService navigation, Func<Album, DetailViewModel> createDetail)
+        SubscriptionService subscriptions, INavigationService navigation, INodeStatus nodeStatus,
+        Func<Album, DetailViewModel> createDetail)
         : base(context)
     {
         this.libraries = libraries;
         this.repository = repository;
         this.subscriptions = subscriptions;
         this.navigation = navigation;
+        this.nodeStatus = nodeStatus;
         this.createDetail = createDetail;
         lastActiveLibraryId = libraries.ActiveLibrary.Id;
 
@@ -124,6 +127,8 @@ public partial class HomeViewModel : PageViewModelBase
         subscriptions.Updated += OnSubscriptionVersionChanged;
         subscriptions.Restored += OnSubscriptionVersionChanged;
         libraries.LibrariesChanged += OnLibrariesChanged;
+        //节点就绪后补加载此前被推迟的封面
+        nodeStatus.StateChanged += OnNodeStatusChanged;
     }
 
     /// <summary>启动时初始化激活库并加载专辑列表</summary>
@@ -619,12 +624,21 @@ public partial class HomeViewModel : PageViewModelBase
             Albums.Add(item);
         }
 
+        coversPending = true;
         _ = LoadCoversAsync(coverCts.Token);
     }
 
     /// <summary>限流加载封面，避免同时向 IPFS 发起大量请求</summary>
     async Task LoadCoversAsync(CancellationToken token)
     {
+        //节点未就绪时先保留占位，等状态变为就绪后由 OnNodeStatusChanged 补加载
+        if (!nodeStatus.IsReady)
+        {
+            coversPending = true;
+            return;
+        }
+        coversPending = false;
+
         using var gate = new SemaphoreSlim(3);
         var tasks = Albums.Select(async item =>
         {
@@ -646,7 +660,8 @@ public partial class HomeViewModel : PageViewModelBase
             }
             catch (Exception ex)
             {
-                AppLog.Error(ex, $"加载专辑封面失败 [{item.Name}]");
+                //节点未就绪或被停止时请求失败属于预期情况，不写错误日志
+                if (nodeStatus.IsReady) AppLog.Error(ex, $"加载专辑封面失败 [{item.Name}]");
             }
             finally
             {
@@ -655,6 +670,17 @@ public partial class HomeViewModel : PageViewModelBase
         }).ToArray();
 
         await Task.WhenAll(tasks);
+    }
+
+    /// <summary>节点就绪后补加载此前因节点未启动而推迟的封面</summary>
+    void OnNodeStatusChanged(object? sender, EventArgs e)
+    {
+        if (!nodeStatus.IsReady) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (disposed || !coversPending) return;
+            _ = LoadCoversAsync(coverCts.Token);
+        });
     }
 
     #endregion
@@ -1008,6 +1034,7 @@ public partial class HomeViewModel : PageViewModelBase
         subscriptions.Updated -= OnSubscriptionVersionChanged;
         subscriptions.Restored -= OnSubscriptionVersionChanged;
         libraries.LibrariesChanged -= OnLibrariesChanged;
+        nodeStatus.StateChanged -= OnNodeStatusChanged;
 
         foreach (var tracked in trackedSubscriptions)
             tracked.PropertyChanged -= OnSubscriptionPropertyChanged;

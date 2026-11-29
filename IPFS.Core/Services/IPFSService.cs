@@ -1,5 +1,4 @@
-﻿using SixLabors.ImageSharp;
-using SQLite;
+﻿using SQLite;
 using System.Collections.Concurrent;
 using System.Text.Json;
 
@@ -179,8 +178,6 @@ public class Album : FolderData, ISQLData
     [Ignore]
     public string Content { get; set; } = "NoContent";
     [Ignore]
-    public Image? Cover { get; set; }//"/Resources/Image/Autumn.jpg"
-    [Ignore]
     public override List<FileData> Files { get => base.Files; set => base.Files = value; }
     public string? FilesJson//Files的Json序列化字符串，用于数据库存储
     {
@@ -205,7 +202,6 @@ public class Album : FolderData, ISQLData
     }
 
     private string ContentHash = "";
-    private string CoverHash = "";
 
     public Album(string name, FolderData folderData)
     {
@@ -231,16 +227,9 @@ public class Album : FolderData, ISQLData
     {
         var cotent = Files.Find((arg) => string.Equals(Path.GetFileNameWithoutExtension(arg.Name), "Content", StringComparison.OrdinalIgnoreCase));
         if (cotent != null) ContentHash = cotent.Cid;
-        var cover = Files.Find((arg) => string.Equals(Path.GetFileNameWithoutExtension(arg.Name), "Cover", StringComparison.OrdinalIgnoreCase));
-        if (cover != null) CoverHash = cover.Cid;
-        if (!string.IsNullOrEmpty(ContentHash))
-        {
-            using var contentStream = await IPFSHttpAPI.DownloadAsync(IPFSHttpAPI.BuildCommand("cat", ContentHash));
-            using StreamReader reader = new(contentStream); Content = reader.ReadToEnd();
-        }
-        if (string.IsNullOrEmpty(CoverHash)) return;
-        using var imageStream = await IPFSHttpAPI.DownloadAsync(IPFSHttpAPI.BuildCommand("cat", CoverHash));
-        Cover = Image.Load(imageStream);
+        if (string.IsNullOrEmpty(ContentHash)) return;
+        using var contentStream = await IPFSHttpAPI.DownloadAsync(IPFSHttpAPI.BuildCommand("cat", ContentHash));
+        using StreamReader reader = new(contentStream); Content = reader.ReadToEnd();
     }
     /// <summary>
     /// 更新或插入类数据

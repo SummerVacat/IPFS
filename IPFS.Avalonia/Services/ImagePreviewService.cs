@@ -2,47 +2,49 @@
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
+using SkiaSharp;
 using System.Runtime.InteropServices;
 
 namespace IPFS.Services;
 
 /// <summary>
-/// 图片预览服务：负责从 IPFS 取图、缩放编码，并在 UI 线程创建 Avalonia 位图。
-/// 解码与缩放放在后台线程，避免阻塞界面。
+/// 图片预览服务：负责从 IPFS 取图、缩放，并在 UI 线程创建 Avalonia 位图。
+/// 解码与缩放基于 SkiaSharp，全程放在后台线程，避免阻塞界面。
 /// </summary>
 public sealed class ImagePreviewService
 {
-    /// <summary>
-    /// 将 ImageSharp 图片缩放到指定尺寸内，并直接转换为 Avalonia WriteableBitmap。
-    /// 全程不经过 PNG 编解码，像素数据通过 Bgra32 直传。
-    /// </summary>
-    public static async Task<Bitmap?> ToWriteableBitmapAsync(Image image, int maxWidth, int maxHeight, CancellationToken token = default)
+    /// <summary>按 CID 加载图片，缩放到指定尺寸内并转换为 Avalonia 位图</summary>
+    public static async Task<Bitmap?> LoadAsync(string cid, int maxWidth, int maxHeight, CancellationToken token = default)
     {
-        token.ThrowIfCancellationRequested();
-
-        // ① 后台线程：Resize + 提取像素（CPU 密集部分完全离开 UI 线程）
-        var (pixels, width, height) = await Task.Run(() =>
+        // ① 后台线程：下载、解码与缩放（CPU 密集部分完全离开 UI 线程）
+        var (pixels, width, height) = await Task.Run(async () =>
         {
             token.ThrowIfCancellationRequested();
 
-            // 使用 Bgra32，与 Avalonia 的 PixelFormat.Bgra8888 直接兼容，避免通道互换
-            using var clone = image.CloneAs<Bgra32>();
+            using var stream = await IPFSHttpAPI
+                .DownloadAsync(IPFSHttpAPI.BuildCommand("cat", cid), token)
+                .ConfigureAwait(false);
 
-            clone.Mutate(ctx => ctx.Resize(new ResizeOptions
-            {
-                Size = new SixLabors.ImageSharp.Size(maxWidth, maxHeight),
-                Mode = ResizeMode.Max
-            }));
+            //先整体读入内存，避免非可寻址的网络流导致解码失败
+            using var buffered = new MemoryStream();
+            await stream.CopyToAsync(buffered, token).ConfigureAwait(false);
+            buffered.Position = 0;
 
-            int w = clone.Width;
-            int h = clone.Height;
-            var buffer = new byte[w * h * 4];
-            clone.CopyPixelDataTo(buffer);
+            using var original = SKBitmap.Decode(buffered)
+                ?? throw new InvalidOperationException($"无法解码图片：{cid}");
 
-            return (buffer, w, h);
+            var (w, h) = FitInside(original.Width, original.Height, maxWidth, maxHeight);
+            using var resized = original.Resize(
+                new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul),
+                new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None))
+                ?? throw new InvalidOperationException($"图片缩放失败：{cid}");
+
+            //逐行拷贝，兼容 RowBytes 大于 width*4 的情况
+            var data = new byte[w * h * 4];
+            for (int y = 0; y < h; y++)
+                Marshal.Copy(resized.GetPixels() + y * resized.RowBytes, data, y * w * 4, w * 4);
+
+            return (data, w, h);
         }, token).ConfigureAwait(false);
 
         token.ThrowIfCancellationRequested();
@@ -56,7 +58,7 @@ public sealed class ImagePreviewService
                 new PixelSize(width, height),
                 new Vector(96, 96),
                 PixelFormat.Bgra8888,
-                AlphaFormat.Unpremul); // Bgra32 是非预乘 Alpha
+                AlphaFormat.Premul); //Skia 输出为预乘 Alpha
 
             using (var fb = bitmap.Lock())
             {
@@ -73,25 +75,7 @@ public sealed class ImagePreviewService
             return bitmap;
         }, DispatcherPriority.Render);
     }
-    /// <summary>按 CID 加载图片，并缩放到指定尺寸内</summary>
-    public static async Task<Bitmap?> LoadAsync(string cid, int maxWidth, int maxHeight, CancellationToken token = default)
-    {
-        Image? image = null;
-        try
-        {
-            await Task.Run(async () =>
-            {
-                using var stream = await IPFSHttpAPI.DownloadAsync(IPFSHttpAPI.BuildCommand("cat", cid), token).ConfigureAwait(false);
-                image = await Image.LoadAsync(stream, token).ConfigureAwait(false);
-            }, token).ConfigureAwait(false);
-            if (image is null) return null;//Image.LoadAsync 不返回 null，此检查用于满足可空流分析
-            return await ToWriteableBitmapAsync(image, maxWidth, maxHeight, token).ConfigureAwait(false);
-        }
-        finally
-        {
-            image?.Dispose();
-        }
-    }
+
     /// <summary>加载专辑封面（文件名主名为 Cover 的文件）</summary>
     public static Task<Bitmap?> LoadCoverAsync(Album album, int maxWidth, int maxHeight, CancellationToken token = default)
     {
@@ -99,31 +83,11 @@ public sealed class ImagePreviewService
         return cover == null ? Task.FromResult<Bitmap?>(null) : LoadAsync(cover.Cid, maxWidth, maxHeight, token);
     }
 
-    /// <summary>把已解码的 ImageSharp 图片转换为 Avalonia 位图(弃用)</summary>
-    public static async Task<Bitmap?> FromImageAsync(Image image, int maxWidth, int maxHeight, CancellationToken token = default)
+    /// <summary>等比缩放到指定边界内，不放大</summary>
+    static (int Width, int Height) FitInside(int width, int height, int maxWidth, int maxHeight)
     {
-        byte[] png = await Task.Run(() => Encode(image, maxWidth, maxHeight), token).ConfigureAwait(false);
-
-        token.ThrowIfCancellationRequested();
-        return await ToBitmapAsync(png);
+        if (width <= maxWidth && height <= maxHeight) return (width, height);
+        double scale = Math.Min((double)maxWidth / width, (double)maxHeight / height);
+        return (Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
     }
-    
-    static byte[] Encode(Image image, int maxWidth, int maxHeight)
-    {
-        using var clone = image.Clone(context => context.Resize(new ResizeOptions
-        {
-            Size = new SixLabors.ImageSharp.Size(maxWidth, maxHeight),
-            Mode = ResizeMode.Max
-        }));
-        using var stream = new MemoryStream();
-        clone.SaveAsPng(stream);
-        return stream.ToArray();
-    }
-
-    static async Task<Bitmap?> ToBitmapAsync(byte[] png)
-        => await Dispatcher.UIThread.InvokeAsync<Bitmap?>(() =>
-        {
-            using var stream = new MemoryStream(png);
-            return new Bitmap(stream);
-        });
 }

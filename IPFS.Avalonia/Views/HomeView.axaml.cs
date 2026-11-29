@@ -1,5 +1,6 @@
 ﻿using System.ComponentModel;
 using Avalonia.Controls;
+using Avalonia.Input;
 using IPFS.ViewModels;
 
 namespace IPFS.Views;
@@ -22,27 +23,47 @@ public partial class HomeView : UserControl
     }
 
     /// <summary>
-    /// 左栏右键菜单：菜单绑定首页 VM（命令都在 VM 上），同时记录当前指向的数据源，
-    /// 并按节点上的密钥动态生成「发布到 IPNS」子菜单。
+    /// 左栏数据源右键：为被点的条目临时构建菜单并打开。
+    /// 不再复用共享的 ContextMenu 资源，避免拿不到 PlacementTarget 时菜单项全部失效。
     /// </summary>
-    async void SourceMenuOpening(object? sender, CancelEventArgs e)
+    void OnSourcePointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is not ContextMenu menu || menu.PlacementTarget is not Control target) return;
+        if (sender is not Control target || target.DataContext is not AlbumSource source) return;
         if (DataContext is not HomeViewModel vm) return;
+        if (!e.GetCurrentPoint(target).Properties.IsRightButtonPressed) return;
 
-        menu.DataContext = vm;
-        vm.MenuSource = target.DataContext as AlbumSource;
-        if (vm.MenuSource?.Library is not { } library) return;
+        e.Handled = true;
+        vm.MenuSource = source;
 
-        var publishItem = menu.Items.OfType<MenuItem>()
-            .FirstOrDefault(item => (item.Tag as string) == "publish");
-        if (publishItem == null) return;
+        var menu = new ContextMenu();
+        menu.Items.Add(new MenuItem { Header = "新建本地库", Command = vm.CreateLibraryCommand });
+        if (source.Library is { } library)
+        {
+            menu.Items.Add(new MenuItem { Header = "重命名", Command = vm.RenameLibraryCommand });
 
-        publishItem.Items.Clear();
+            var publish = new MenuItem { Header = "发布到 IPNS" };
+            //先放占位子项：让菜单首次测量就为子菜单箭头留出宽度，避免异步填充后箭头被裁掉
+            publish.Items.Add(new MenuItem { Header = "正在读取密钥…", IsEnabled = false });
+            menu.Items.Add(publish);
+            _ = FillPublishMenuAsync(vm, library, publish);
+
+            menu.Items.Add(new MenuItem { Header = "复制分享文本", Command = vm.CopyLibraryShareTextCommand });
+            menu.Items.Add(new MenuItem { Header = "打开目录", Command = vm.OpenLibraryFolderCommand });
+            menu.Items.Add(new MenuItem { Header = "删除本地库", Command = vm.DeleteLibraryCommand });
+        }
+
+        menu.Open(target);
+    }
+
+    /// <summary>按节点上的密钥动态填充「发布到 IPNS」子菜单，勾选当前库使用的密钥</summary>
+    static async Task FillPublishMenuAsync(HomeViewModel vm, LocalLibrary library, MenuItem publish)
+    {
         var keys = await vm.LoadPublishKeyNamesAsync();
+        //占位项换成真实密钥列表
+        publish.Items.Clear();
         if (keys.Count == 0)
         {
-            publishItem.Items.Add(new MenuItem { Header = "未读取到密钥，请在设置页重试", IsEnabled = false });
+            publish.Items.Add(new MenuItem { Header = "未读取到密钥，请在设置页重试", IsEnabled = false });
             return;
         }
 
@@ -56,7 +77,7 @@ public partial class HomeView : UserControl
                     : $"   {name}"
             };
             item.Click += async (_, _) => await vm.ChangePublishKeyAsync(library, name);
-            publishItem.Items.Add(item);
+            publish.Items.Add(item);
         }
     }
 }

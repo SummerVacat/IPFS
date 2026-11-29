@@ -2,6 +2,7 @@
 using Avalonia.Styling;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using IPFS.Node;
 using IPFS.Services;
 using System.ComponentModel;
 
@@ -27,6 +28,9 @@ public partial class ShellViewModel : ObservableObject, IDisposable
     /// <summary>当前是否停留在设置页，避免设置按钮重复入栈</summary>
     [ObservableProperty]
     private bool isSettingsPage;
+
+    /// <summary>节点管理服务：供托盘与关闭到托盘读取配置</summary>
+    public IpfsNodeService Node => services.Node;
 
     /// <summary>顶栏上传按钮是否可见：仅首页且数据源为本地时显示</summary>
     [ObservableProperty]
@@ -65,6 +69,8 @@ public partial class ShellViewModel : ObservableObject, IDisposable
     public Task InitializeAsync()
     {
         Navigation.NavigateRoot(Home);
+        //节点探测与自动启动放到后台，不阻塞首页
+        _ = services.InitializeNodeAsync();
         return Home.InitializeAsync();
     }
 
@@ -86,6 +92,16 @@ public partial class ShellViewModel : ObservableObject, IDisposable
         var settings = services.CreateSettings();
         Navigation.Navigate(settings);
         _ = settings.InitializeAsync();
+    }
+
+    [RelayCommand]
+    void ShowNode()
+    {
+        //已经在节点页时不再新建页面，避免返回栈重复
+        if (Navigation.CurrentPage is NodeViewModel) return;
+        var page = services.CreateNode();
+        Navigation.Navigate(page);
+        _ = page.InitializeAsync();
     }
 
     bool CanGoBack() => Navigation.CanGoBack;

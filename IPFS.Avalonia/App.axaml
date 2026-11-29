@@ -43,6 +43,23 @@
         </ResourceDictionary>
     </Application.Resources>
 	
+    <!-- 托盘常驻：显示主界面、启停内置节点与真正退出 -->
+    <TrayIcon.Icons>
+        <TrayIcons>
+            <TrayIcon Icon="avares://IPFS.Avalonia/Assets/IPFS_256x256.ico" ToolTipText="IPFS 媒体库">
+                <TrayIcon.Menu>
+                    <NativeMenu>
+                        <NativeMenuItem Header="显示主界面" Click="OnTrayShow" />
+                        <NativeMenuItem Header="启动节点" Click="OnTrayStartNode" />
+                        <NativeMenuItem Header="停止节点" Click="OnTrayStopNode" />
+                        <NativeMenuItemSeparator />
+                        <NativeMenuItem Header="退出" Click="OnTrayExit" />
+                    </NativeMenu>
+                </TrayIcon.Menu>
+            </TrayIcon>
+        </TrayIcons>
+    </TrayIcon.Icons>
+
     <Application.Styles>
         <FluentTheme />
     </Application.Styles>

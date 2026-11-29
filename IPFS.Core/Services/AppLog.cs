@@ -2,7 +2,7 @@
 
 /// <summary>
 /// 全局日志入口：界面上报与崩溃兜底共用。
-/// 日志写入数据根目录下的 app-error.log，进程异常退出后仍可追溯。
+/// 日志写入程序根目录 Log 下的 app-error.log，进程异常退出后仍可追溯。
 /// </summary>
 public static class AppLog
 {
@@ -22,7 +22,7 @@ public static class AppLog
 
         try
         {
-            var directory = AppConfig.RootFolder;
+            var directory = AppConfig.LogDirectory;
             Directory.CreateDirectory(directory);
             File.AppendAllText(
                 Path.Combine(directory, "app-error.log"),

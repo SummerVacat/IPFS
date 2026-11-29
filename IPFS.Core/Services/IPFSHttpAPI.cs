@@ -64,7 +64,7 @@ public class IPFSHttpAPI
             url = q.ToString();
         }
 
-        return new Uri(new Uri(AppConfig.ApiBaseUrl), url);
+        return new Uri(new Uri(AppConfig.EffectiveApiBaseUrl), url);
     }
     /// <summary>
     /// 执行指令
@@ -454,6 +454,20 @@ public class IPFSHttpAPI
         var ipnsData = ipnsList.Deserialize<List<IPNSData>>();
         return ipnsData ?? throw new Exception("获取IPNS失败！");
     }
+
+    /// <summary>新建 IPNS 密钥：默认 ed25519，生成快且与 IPFS Desktop 一致</summary>
+    public static async Task<IPNSData> KeyGenAsync(string name, string type = "ed25519", CancellationToken token = default)
+    {
+        var result = await DoCommandAsync(BuildCommand("key/gen", name, $"type={type}"), token);
+        return JsonSerializer.Deserialize<IPNSData>(result)
+               ?? throw new Exception("新建 IPNS 密钥失败：节点未返回密钥信息。");
+    }
+
+    /// <summary>删除 IPNS 密钥；self 与仍被本地库绑定的密钥由调用方先行拦截</summary>
+    public static async Task KeyRmAsync(string name, CancellationToken token = default)
+    {
+        await DoCommandAsync(BuildCommand("key/rm", name), token);
+    }
     /// <summary>
     /// 从ipns解析cid
     /// </summary>
@@ -650,6 +664,75 @@ public class IPFSHttpAPI
     #endregion
 
     #region 节点信息与连通性
+    /// <summary>读取节点版本号；节点不可达时返回 null</summary>
+    /// <param name="token">取消令牌</param>
+    public static async Task<string?> GetVersionAsync(CancellationToken token = default)
+    {
+        try
+        {
+            var result = await DoCommandAsync(BuildCommand("version"), token);
+            using var document = JsonDocument.Parse(result);
+            return document.RootElement.TryGetProperty("Version", out var version)
+                ? version.GetString()
+                : null;
+        }
+        catch (Exception e)
+        {
+            AppLog.Error(e, "读取节点版本失败");
+            return null;
+        }
+    }
+
+    /// <summary>读取仓库 config 中的一项配置值</summary>
+    /// <param name="key">配置键，如 Datastore.StorageMax</param>
+    /// <param name="token">取消令牌</param>
+    public static async Task<string?> GetConfigAsync(string key, CancellationToken token = default)
+    {
+        var result = await DoCommandAsync(BuildCommand("config", key), token);
+        using var document = JsonDocument.Parse(result);
+        return document.RootElement.TryGetProperty("Value", out var value) ? value.GetString() : null;
+    }
+
+    /// <summary>写入仓库 config 中的字符串配置项</summary>
+    /// <param name="key">配置键</param>
+    /// <param name="value">配置值</param>
+    /// <param name="token">取消令牌</param>
+    public static async Task<bool> SetConfigAsync(string key, string value, CancellationToken token = default)
+    {
+        await DoCommandAsync(BuildCommand("config", key, $"arg={value}"), token);
+        return true;
+    }
+
+    /// <summary>请求节点关闭；连接被关闭通常也代表关机成功，按成功处理</summary>
+    /// <param name="token">取消令牌</param>
+    public static Task<bool> ShutdownAsync(CancellationToken token = default)
+        => ShutdownAsync(null, token);
+
+    /// <summary>请求指定地址的节点关闭；地址为空时使用当前有效地址</summary>
+    /// <param name="apiBaseUrl">节点 API 地址；用于重启时仍指向旧实例</param>
+    /// <param name="token">取消令牌</param>
+    public static async Task<bool> ShutdownAsync(string? apiBaseUrl, CancellationToken token = default)
+    {
+        try
+        {
+            var command = string.IsNullOrWhiteSpace(apiBaseUrl)
+                ? BuildCommand("shutdown")
+                : new Uri(new Uri(apiBaseUrl), "/api/v0/shutdown");
+            await DoCommandAsync(command, token);
+            return true;
+        }
+        catch (HttpRequestException)
+        {
+            //kubo 关机时会直接断开连接，属于正常现象
+            return true;
+        }
+        catch (Exception e)
+        {
+            AppLog.Error(e, "请求节点关闭失败");
+            return false;
+        }
+    }
+
     /// <summary>读取本机节点 ID 与监听/公告地址；节点异常时返回 null</summary>
     /// <param name="token">取消令牌</param>
     public static async Task<NodeIdInfo?> GetNodeIdAsync(CancellationToken token = default)

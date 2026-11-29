@@ -377,9 +377,8 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
         //简介与封面都来自 IPFS 网络，放到后台线程避免阻塞界面
         await Task.Run(() => Album.LoadInfoAsync(), token);
         Content = Album.Content;
-        if (Album.Cover == null) return;
 
-        var bitmap = await ImagePreviewService.ToWriteableBitmapAsync(Album.Cover, 480, 360, token);
+        var bitmap = await ImagePreviewService.LoadCoverAsync(Album, 480, 360, token);
         if (bitmap != null) Cover = bitmap;
     }
 

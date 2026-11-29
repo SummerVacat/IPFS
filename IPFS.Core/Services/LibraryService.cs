@@ -297,6 +297,39 @@ public sealed class LibraryService : IDisposable
         return roots;
     }
 
+    /// <summary>查找使用指定 IPNS 密钥的本地库；删除密钥前用于阻止误删</summary>
+    public IReadOnlyList<LocalLibrary> FindLibrariesUsingKey(string keyName)
+    {
+        if (string.IsNullOrWhiteSpace(keyName)) return [];
+        return Libraries
+            .Where(lib => string.Equals(lib.PublishKeyName, keyName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    /// <summary>
+    /// 对最近发布的目录 CID 重新执行 name/publish，用于节点长时间离线后的手动续期；
+    /// 不生成新快照，只延长当前记录的 IPNS 有效期。
+    /// </summary>
+    /// <returns>成功返回 null，失败返回可直接展示的原因</returns>
+    public async Task<string?> RenewIpnsAsync(LocalLibrary library, CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(library.LastPublishedCid))
+            return $"本地库[{library.Name}]尚未发布，无法续期。";
+
+        try
+        {
+            await IPFSHttpAPI.PublishIPNSAsync(library.LastPublishedCid, library.PublishKeyName, token: token);
+            library.LastPublishedAt = DateTimeOffset.Now.ToString("O");
+            AppConfig.SaveLibraryPublishState(library);
+            return null;
+        }
+        catch (Exception e)
+        {
+            AppLog.Error(e, $"续期本地库[{library.Name}]失败");
+            return $"续期[{library.Name}]失败：{e.Message}";
+        }
+    }
+
     /// <summary>读取单个库的专辑数量（删库确认文案使用），读取失败按 0 处理</summary>
     public async Task<int> GetAlbumCountAsync(LocalLibrary library)
     {

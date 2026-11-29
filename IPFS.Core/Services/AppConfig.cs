@@ -30,9 +30,46 @@ public static class AppConfig
     public static string ConfigFilePath =>
         Path.Combine(Path.GetFullPath(DefaultRootFolderName, AppContext.BaseDirectory), "settings.json");
 
+    /// <summary>日志目录：程序根目录\Log，与 Data 同级；不随可配置的数据根目录变化</summary>
+    public static string LogDirectory =>
+        Path.GetFullPath("Log", AppContext.BaseDirectory);
+
     public static string ApiBaseUrl { get; private set; } = DefaultApiBaseUrl;
 
     public static string GatewayBaseUrl { get; private set; } = DefaultGatewayBaseUrl;
+
+    /// <summary>地址来源：设置页</summary>
+    public const string EndpointSourceSettings = "设置页";
+
+    /// <summary>地址来源：仓库 config</summary>
+    public const string EndpointSourceRepository = "仓库 config";
+
+    /// <summary>
+    /// 运行期有效 API 地址：内置节点模式由节点服务从仓库 config 解析后写入，不持久化；
+    /// 外部节点模式与设置页保持一致。
+    /// </summary>
+    public static string EffectiveApiBaseUrl { get; private set; } = DefaultApiBaseUrl;
+
+    /// <summary>运行期有效网关地址，规则同 <see cref="EffectiveApiBaseUrl"/></summary>
+    public static string EffectiveGatewayBaseUrl { get; private set; } = DefaultGatewayBaseUrl;
+
+    /// <summary>当前有效地址的来源，用于界面只读展示</summary>
+    public static string EndpointSource { get; private set; } = EndpointSourceSettings;
+
+    /// <summary>有效地址是否来自仓库 config（即内置节点模式）</summary>
+    public static bool IsEndpointFromRepository => EndpointSource == EndpointSourceRepository;
+
+    /// <summary>应用运行期有效地址；只影响本次运行，不写回 settings.json</summary>
+    public static void ApplyEffectiveEndpoints(string apiBaseUrl, string gatewayBaseUrl, string source)
+    {
+        if (TryNormalizeUrl(apiBaseUrl, out var api)) EffectiveApiBaseUrl = api;
+        if (TryNormalizeUrl(gatewayBaseUrl, out var gateway)) EffectiveGatewayBaseUrl = gateway;
+        EndpointSource = source;
+    }
+
+    /// <summary>切回外部节点模式：有效地址恢复为设置页的值</summary>
+    public static void ResetEffectiveEndpointsToSettings()
+        => ApplyEffectiveEndpoints(ApiBaseUrl, GatewayBaseUrl, EndpointSourceSettings);
 
     /// <summary>数据根目录配置值：相对路径按 exe 目录解析，也可填绝对路径</summary>
     public static string RootFolderName { get; private set; } = DefaultRootFolderName;
@@ -82,6 +119,8 @@ public static class AppConfig
 
             ApiBaseUrl = TryNormalizeUrl(data.ApiBaseUrl, out var api) ? api : DefaultApiBaseUrl;
             GatewayBaseUrl = TryNormalizeUrl(data.GatewayBaseUrl, out var gateway) ? gateway : DefaultGatewayBaseUrl;
+            //有效地址默认沿用设置页；内置模式随后由节点服务按仓库 config 覆盖
+            ResetEffectiveEndpointsToSettings();
             RootFolderName = string.IsNullOrWhiteSpace(data.RootFolderName)
                 ? DefaultRootFolderName
                 : data.RootFolderName!;
@@ -136,6 +175,8 @@ public static class AppConfig
         Subscriptions = [];
         AutoUpdateEnabled = false;
         AutoUpdateIntervalMinutes = DefaultAutoUpdateIntervalMinutes;
+        //内置模式下有效地址来自仓库 config，重置设置页不应覆盖它
+        if (!IsEndpointFromRepository) ResetEffectiveEndpointsToSettings();
 
         Persist();
     }
@@ -160,6 +201,8 @@ public static class AppConfig
         ApiBaseUrl = api;
         GatewayBaseUrl = gateway;
         RootFolderName = rootFolderName.Trim();
+        //仅外部节点模式（有效地址来自设置页）立即生效；内置模式继续使用仓库 config
+        if (!IsEndpointFromRepository) ResetEffectiveEndpointsToSettings();
 
         return Persist() ? null : "保存失败：无法写入配置文件。";
     }

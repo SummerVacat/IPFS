@@ -1,12 +1,12 @@
 ﻿using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Diagnostics;
-using System.Net;
-using System.Net.Sockets;
 using System.Reflection;
 using System.Text.Json;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using IPFS.Node;
 using IPFS.Services;
 
 namespace IPFS.ViewModels;
@@ -45,9 +45,9 @@ public partial class SettingsViewModel : PageViewModelBase
     readonly string startupRootFolder;
 
     readonly LibraryService libraries;
-    readonly RepositoryService repository;
     readonly SubscriptionService subscriptions;
     readonly SubscriptionUpdateScheduler updateScheduler;
+    readonly IpfsNodeService node;
 
     /// <summary>构造期间不触发配置保存（避免把默认值写回文件）</summary>
     bool initializing;
@@ -62,7 +62,6 @@ public partial class SettingsViewModel : PageViewModelBase
 
     /// <summary>数据根目录：本地库、订阅缓存与发布暂存都放在这里，支持相对或绝对路径</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DataRootPath))]
     private string rootFolderName;
 
     [ObservableProperty]
@@ -74,22 +73,13 @@ public partial class SettingsViewModel : PageViewModelBase
     [ObservableProperty]
     private string saveMessage = string.Empty;
 
-    /// <summary>数据根目录完整路径，随输入实时变化</summary>
-    public string DataRootPath
-    {
-        get
-        {
-            try
-            {
-                return Path.GetFullPath(RootFolderName, AppContext.BaseDirectory);
-            }
-            catch (Exception e)
-            {
-                AppLog.Error(e, "计算数据根目录失败");
-                return RootFolderName;
-            }
-        }
-    }
+    /// <summary>内置节点模式下 API/网关由仓库 config 提供，输入框禁用</summary>
+    public bool IsApiEditable => !AppConfig.IsEndpointFromRepository;
+
+    /// <summary>当前地址来源说明</summary>
+    public string EndpointSourceNote => AppConfig.IsEndpointFromRepository
+        ? "当前地址由仓库 config 提供，修改请到节点维护页；设置页地址仅在外部节点模式生效。"
+        : "仅外部节点模式生效；内置节点模式以仓库 config 为准。";
 
     [ObservableProperty]
     private string cidQuery = string.Empty;
@@ -107,6 +97,42 @@ public partial class SettingsViewModel : PageViewModelBase
 
     [ObservableProperty]
     private string ipnsMessage = string.Empty;
+
+    /// <summary>密钥列表来源标记：内置节点 / 外部节点 / 节点未运行</summary>
+    [ObservableProperty]
+    private string ipnsSourceText = "节点未运行";
+
+    /// <summary>来源说明与操作指引</summary>
+    [ObservableProperty]
+    private string ipnsSourceNote = string.Empty;
+
+    /// <summary>按节点状态更新来源标记与说明；密钥管理只在节点维护页进行</summary>
+    void UpdateIpnsSource()
+    {
+        switch (node.State)
+        {
+            case IpfsNodeState.RunningManaged:
+                IpnsSourceText = "来源：内置节点 · 只读";
+                IpnsSourceNote = "新建/删除请到「节点维护 → 内置节点 IPNS 密钥」；发布目标请在上方本地库列表中切换。";
+                break;
+            case IpfsNodeState.RunningExternal:
+                IpnsSourceText = "来源：外部节点 · 只读";
+                IpnsSourceNote = "本程序不会修改外部节点的密钥；一个密钥只能绑定一个本地库。";
+                break;
+            case IpfsNodeState.Starting:
+                IpnsSourceText = "节点启动中";
+                IpnsSourceNote = "节点就绪后会自动加载 IPNS 密钥。";
+                break;
+            case IpfsNodeState.Stopping:
+                IpnsSourceText = "节点停止中";
+                IpnsSourceNote = "停止完成后可重新启动节点查看 IPNS 密钥。";
+                break;
+            default:
+                IpnsSourceText = "节点未运行";
+                IpnsSourceNote = "启动节点后可查看 IPNS 密钥；发布目标仍可在上方本地库列表中切换。";
+                break;
+        }
+    }
 
     /// <summary>最近一次成功读取的密钥原始数据，用于绑定关系变化时本地重建列表</summary>
     List<IPNSData> loadedKeys = [];
@@ -173,13 +199,14 @@ public partial class SettingsViewModel : PageViewModelBase
 
     #endregion
 
-    public SettingsViewModel(PageContext context, LibraryService libraries, RepositoryService repository,
-        SubscriptionService subscriptions, SubscriptionUpdateScheduler updateScheduler) : base(context)
+    public SettingsViewModel(PageContext context, LibraryService libraries,
+        SubscriptionService subscriptions, SubscriptionUpdateScheduler updateScheduler,
+        IpfsNodeService node) : base(context)
     {
         this.libraries = libraries;
-        this.repository = repository;
         this.subscriptions = subscriptions;
         this.updateScheduler = updateScheduler;
+        this.node = node;
         startupRootFolder = AppConfig.RootFolder;
 
         initializing = true;
@@ -199,6 +226,8 @@ public partial class SettingsViewModel : PageViewModelBase
         Subscriptions.CollectionChanged += OnSubscriptionsCollectionChanged;
         Libraries.CollectionChanged += OnLibrariesCollectionChanged;
         libraries.LibrariesChanged += OnLibrariesChanged;
+        node.StateChanged += OnNodeStateChanged;
+        node.KeysChanged += OnNodeKeysChanged;
     }
 
     /// <summary>页面释放：解除对共享服务事件的订阅，避免每次进入设置页累积处理器</summary>
@@ -208,6 +237,8 @@ public partial class SettingsViewModel : PageViewModelBase
         Subscriptions.CollectionChanged -= OnSubscriptionsCollectionChanged;
         Libraries.CollectionChanged -= OnLibrariesCollectionChanged;
         libraries.LibrariesChanged -= OnLibrariesChanged;
+        node.StateChanged -= OnNodeStateChanged;
+        node.KeysChanged -= OnNodeKeysChanged;
         base.Dispose();
     }
 
@@ -220,9 +251,38 @@ public partial class SettingsViewModel : PageViewModelBase
     /// <summary>库增删改后刷新密钥绑定关系</summary>
     void OnLibrariesChanged(object? sender, EventArgs e) => RefreshIpnsBindings();
 
-    /// <summary>进入页面时自动加载 IPNS 列表与本机分享状态</summary>
+    /// <summary>节点状态变化：刷新来源标记；就绪后重新读取密钥</summary>
+    void OnNodeStateChanged(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            UpdateIpnsSource();
+            if (node.IsReady)
+                _ = RefreshIpnsAsync();
+            else
+            {
+                loadedKeys = [];
+                RefreshIpnsBindings();
+                IpnsMessage = node.State == IpfsNodeState.Starting
+                    ? "节点启动中，就绪后会自动加载密钥。"
+                    : "节点未运行，无法读取 IPNS 密钥。";
+            }
+        });
+
+    /// <summary>节点页新建/删除密钥后同步刷新设置页列表</summary>
+    void OnNodeKeysChanged(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (node.IsReady) _ = RefreshIpnsAsync();
+        });
+
+    /// <summary>进入页面时自动加载 IPNS 密钥列表</summary>
     public override async Task InitializeAsync()
-        => await Task.WhenAll(RefreshIpnsAsync(), RefreshShareStatusAsync());
+    {
+        OnPropertyChanged(nameof(IsApiEditable));
+        OnPropertyChanged(nameof(EndpointSourceNote));
+        UpdateIpnsSource();
+        await RefreshIpnsAsync();
+    }
 
     #region IPNS 密钥命令
 
@@ -233,7 +293,17 @@ public partial class SettingsViewModel : PageViewModelBase
         IpnsMessage = "加载中…";
         try
         {
-            var keys = await IPFSHttpAPI.GetIPNSAsync();
+            UpdateIpnsSource();
+            var (keys, error) = await node.ListKeysAsync();
+            if (keys == null)
+            {
+                //节点未运行属于正常状态，不记为错误，只清空列表并给出原因
+                loadedKeys = [];
+                RefreshIpnsBindings();
+                IpnsMessage = error ?? "节点未运行，无法读取 IPNS 密钥。";
+                return;
+            }
+
             loadedKeys = keys;
 
             //下拉选项来自 key/list；库当前绑定的密钥即使节点上不存在也保留，避免选项丢失。
@@ -254,7 +324,8 @@ public partial class SettingsViewModel : PageViewModelBase
                     LibraryKeyOptions.Add(name);
             }
 
-            RefreshIpnsBindings();            IpnsMessage = $"共 {keys.Count} 个 IPNS 密钥。";
+            RefreshIpnsBindings();
+            IpnsMessage = $"共 {keys.Count} 个 IPNS 密钥。";
         }
         catch (Exception ex)
         {
@@ -542,7 +613,6 @@ public partial class SettingsViewModel : PageViewModelBase
 
         await subscriptions.RemoveAsync(sub);
         SubscriptionMessage = $"已取消订阅[{sub.Name}]。";
-        await RefreshShareStatusAsync();
     }
 
     /// <summary>复制订阅的 IPNS 标识或快照 CID</summary>
@@ -591,396 +661,7 @@ public partial class SettingsViewModel : PageViewModelBase
 
     #endregion
 
-    #region 仓库维护
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CleanupRepoButtonText))]
-    [NotifyCanExecuteChangedFor(nameof(CleanupRepoCommand))]
-    private bool isCleaning;
-
-    [ObservableProperty]
-    private string repoMessage = string.Empty;
-
-    public string CleanupRepoButtonText => IsCleaning ? "正在清理…" : "清理未固定数据";
-
-    /// <summary>
-    /// 只由用户手动触发的仓库清理：删除全部未固定数据块，带确认框说明影响范围。
-    /// </summary>
-    [RelayCommand(CanExecute = nameof(CanCleanupRepo))]
-    async Task CleanupRepoAsync()
-    {
-        var confirmed = await Dialogs.ConfirmAsync("清理未固定数据",
-            "将删除仓库中所有未固定的数据块，包括预览缓存和已解除固定的远程专辑缓存。" +
-            "已固定的本地专辑不会受影响。清理后这些内容本机不再提供，除非重新缓存。" +
-            "清理可能耗时，期间请勿关闭程序。是否继续？");
-        if (!confirmed) return;
-
-        IsCleaning = true;
-        RepoMessage = "正在清理未固定数据…";
-        var succeeded = false;
-        try
-        {
-            Log.SetStatus("正在清理未固定数据…");
-            succeeded = await repository.CleanupRepositoryAsync(Log.Progress);
-            RepoMessage = succeeded ? "清理完成，详见运行日志。" : "清理失败，详见运行日志。";
-        }
-        finally
-        {
-            IsCleaning = false;
-        }
-
-        if (succeeded) await RefreshShareStatusAsync();
-    }
-
-    bool CanCleanupRepo() => !IsCleaning;
-
-    #endregion
-
-    #region 分享与连通性
-
-    /// <summary>连通性查询的超时时间，避免节点无响应时一直等待</summary>
-    static readonly TimeSpan ShareStatusTimeout = TimeSpan.FromSeconds(5);
-
-    /// <summary>本机已固定的专辑（供分享清单展示）</summary>
-    public ObservableCollection<SharedAlbumItem> SharedAlbums { get; } = [];
-
-    [ObservableProperty]
-    private bool hasSharedAlbums;
-
-    /// <summary>可手动解除的孤立固定项</summary>
-    public ObservableCollection<OrphanPinItem> OrphanPins { get; } = [];
-
-    [ObservableProperty]
-    private bool hasOrphanPins;
-
-    /// <summary>固定汇总：总数、本地/缓存数量与其他固定项</summary>
-    [ObservableProperty]
-    private string sharedSummary = "尚未查询";
-
-    /// <summary>仓库已用容量与上限</summary>
-    [ObservableProperty]
-    private string repoSummary = string.Empty;
-
-    [ObservableProperty]
-    private string nodeIdText = "尚未查询";
-
-    /// <summary>对等连接数与直连/中继拆分</summary>
-    [ObservableProperty]
-    private string peerSummary = string.Empty;
-
-    /// <summary>可达性结论（只读展示，不改变配置）</summary>
-    [ObservableProperty]
-    private string networkSummary = string.Empty;
-
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(RefreshShareStatusCommand))]
-    private bool isRefreshingStatus;
-
-    [ObservableProperty]
-    private string shareStatusMessage = string.Empty;
-
-    /// <summary>刷新本机分享清单与网络连通性</summary>
-    [RelayCommand(CanExecute = nameof(CanRefreshShareStatus))]
-    async Task RefreshShareStatusAsync()
-    {
-        IsRefreshingStatus = true;
-        ShareStatusMessage = "正在读取本机分享状态…";
-        try
-        {
-            await LoadSharedAlbumsAsync();
-            await LoadConnectivityAsync();
-            ShareStatusMessage = "已更新。";
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "读取分享状态失败");
-            ShareStatusMessage = $"读取失败：{e.Message}";
-        }
-        finally
-        {
-            IsRefreshingStatus = false;
-        }
-    }
-
-    bool CanRefreshShareStatus() => !IsRefreshingStatus;
-
-    /// <summary>复制节点 ID；尚未查询或查询失败时不写入剪贴板</summary>
-    [RelayCommand]
-    async Task CopyNodeIdAsync()
-    {
-        if (string.IsNullOrWhiteSpace(NodeIdText) || NodeIdText.StartsWith('尚') || NodeIdText.StartsWith('（')) return;
-        await Dialogs.CopyToClipboardAsync(NodeIdText);
-        ShareStatusMessage = "已复制节点 ID。";
-    }
-
-    /// <summary>手动解除孤立固定项；只解除固定，空间在清理仓库后释放</summary>
-    [RelayCommand]
-    async Task UnpinOrphanAsync(OrphanPinItem? item)
-    {
-        if (item == null) return;
-
-        var confirmed = await Dialogs.ConfirmAsync("解除固定",
-            $"确定解除以下固定项？\n{item.Cid}\n\n" +
-            "解除后本机将不再长期提供该内容，磁盘空间需在「清理未固定数据」后释放。");
-        if (!confirmed) return;
-
-        try
-        {
-            await IPFSHttpAPI.PinRemoveAsync(item.Cid);
-            OrphanPins.Remove(item);
-            HasOrphanPins = OrphanPins.Count > 0;
-            ShareStatusMessage = "已解除固定，可在清理仓库后释放空间。";
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "解除固定项失败");
-            ShareStatusMessage = $"解除失败：{e.Message}";
-        }
-    }
-
-    /// <summary>读取 CID 根目录结构；非目录、块缺失或节点拒绝时返回 null（不提供解除入口）</summary>
-    static async Task<FolderData?> ReadFolderAsync(string cid)
-    {
-        try
-        {
-            //用 ls 读根目录，而不是 cat 子文件：缺少 manifest.json 时 cat 会返回 500，无法区分原因
-            return await IPFSHttpAPI.GetFolderAsync(cid, "15s");
-        }
-        catch (HttpRequestException)
-        {
-            return null;
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "判断固定项类型失败");
-            return null;
-        }
-    }
-
-    /// <summary>汇总本地与全部订阅中仍处于递归固定的专辑</summary>
-    async Task LoadSharedAlbumsAsync()
-    {
-        var pins = await IPFSHttpAPI.RecursivePinSetAsync();
-
-        //按 CID 汇总来源：同一专辑可能同时来自本地和多个订阅
-        var sources = new Dictionary<string, (string Name, List<string> From)>(StringComparer.Ordinal);
-        void Add(Album album, string from)
-        {
-            if (string.IsNullOrWhiteSpace(album.Hash) || !pins.Contains(album.Hash)) return;
-            if (!sources.TryGetValue(album.Hash, out var entry))
-                sources[album.Hash] = entry = (album.Name, []);
-            if (!entry.From.Contains(from)) entry.From.Add(from);
-        }
-
-        //全部本地库（不只激活库）：删除课程等工作只影响本机，不代表其他库没有固定
-        var localAlbums = await libraries.GetAllLocalAlbumsAsync();
-        foreach (var (library, album) in localAlbums)
-            Add(album, $"本地/{library.Name}");
-
-        //数据库根 CID 也是固定项，但不属于任何专辑，不能出现在可解除列表里
-        var knownRoots = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (_, album) in localAlbums)
-            if (!string.IsNullOrWhiteSpace(album.Hash)) knownRoots.Add(album.Hash);
-
-        foreach (var sub in subscriptions.Subscriptions.ToList())
-        {
-            if (!string.IsNullOrWhiteSpace(sub.LastCid)) knownRoots.Add(sub.LastCid);
-            if (!string.IsNullOrWhiteSpace(sub.PreviousCid)) knownRoots.Add(sub.PreviousCid);
-
-            if (File.Exists(sub.GetCurrentPath(subscriptions.RootDirectory)))
-            {
-                try
-                {
-                    foreach (var album in (await subscriptions.LoadAlbumsAsync(sub)).Values)
-                    {
-                        knownRoots.Add(album.Hash);
-                        Add(album, sub.Name);
-                    }
-                }
-                catch (Exception e)
-                {
-                    //单个订阅库损坏不影响其他来源的统计
-                    AppLog.Error(e, $"读取订阅[{sub.Name}]失败");
-                }
-            }
-
-            try
-            {
-                //上一版本中的专辑同样处于固定状态，也计入分享清单
-                foreach (var album in (await subscriptions.LoadPreviousAlbumsAsync(sub)).Values)
-                {
-                    knownRoots.Add(album.Hash);
-                    Add(album, sub.Name + "（上一版）");
-                }
-            }
-            catch (Exception e)
-            {
-                AppLog.Error(e, $"读取订阅[{sub.Name}]上一版本失败");
-            }
-        }
-
-        SharedAlbums.Clear();
-        foreach (var (cid, entry) in sources
-                     .OrderBy(x => x.Value.From.Contains("本地") ? 0 : 1)
-                     .ThenBy(x => x.Value.Name, StringComparer.CurrentCulture))
-            SharedAlbums.Add(new SharedAlbumItem(entry.Name, string.Join("、", entry.From), cid));
-
-        var local = sources.Count(x => x.Value.From.Contains("本地"));
-        var cached = sources.Count - local;
-        HasSharedAlbums = SharedAlbums.Count > 0;
-
-        //剩余固定项：排除专辑与数据库根后，可能是远端已删除专辑留下的孤立 pin
-        OrphanPins.Clear();
-        foreach (var cid in pins.Where(cid => !knownRoots.Contains(cid)).Order(StringComparer.Ordinal))
-        {
-            var folder = await ReadFolderAsync(cid);
-            if (folder == null) continue;
-            if (folder.Files.Any(file =>
-                    string.Equals(file.Name, DatabaseManifest.FileName, StringComparison.Ordinal)))
-                continue;
-
-            var names = folder.Files.Select(file => file.Name)
-                .Where(name => !string.IsNullOrWhiteSpace(name)).ToList();
-            var hint = names.Count switch
-            {
-                0 => "空目录",
-                1 => names[0],
-                _ => $"{names[0]} 等 {names.Count} 项"
-            };
-            OrphanPins.Add(new OrphanPinItem(cid, FormatSize(folder.Files.Sum(file => file.Size)), hint));
-        }
-        HasOrphanPins = OrphanPins.Count > 0;
-
-        SharedSummary = $"已固定 {sources.Count} 个专辑（本地 {local} / 缓存 {cached}）" +
-                        (OrphanPins.Count > 0 ? $" · 其他固定项 {OrphanPins.Count} 个" : string.Empty);
-
-        try
-        {
-            var stat = await IPFSHttpAPI.RepoStatAsync();
-            RepoSummary = stat == null || stat.StorageMax <= 0
-                ? string.Empty
-                : $"仓库 {FormatSize(stat.RepoSize)} / {FormatSize(stat.StorageMax)}（{stat.RepoSize * 100.0 / stat.StorageMax:F1}%）";
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "读取仓库容量失败");
-            RepoSummary = string.Empty;
-        }
-    }
-
-    /// <summary>读取节点 ID、对等连接与公网地址，生成只读结论</summary>
-    async Task LoadConnectivityAsync()
-    {
-        using var cts = new CancellationTokenSource(ShareStatusTimeout);
-        try
-        {
-            var node = await IPFSHttpAPI.GetNodeIdAsync(cts.Token);
-            if (node == null)
-            {
-                NodeIdText = "（节点未返回 ID）";
-                PeerSummary = string.Empty;
-                NetworkSummary = "无法读取节点信息，请检查节点是否运行。";
-                return;
-            }
-
-            NodeIdText = node.Id;
-            var hasPublic = node.Addresses.Any(IsPublicMultiaddr);
-
-            var peers = await IPFSHttpAPI.GetSwarmPeersAsync(cts.Token);
-            var relayed = peers.Count(p => p.Addr.Contains("/p2p-circuit", StringComparison.OrdinalIgnoreCase));
-            var direct = peers.Count - relayed;
-            PeerSummary = $"连接 {peers.Count} 个（直连 {direct} / 中继 {relayed}）";
-
-            var lines = new List<string>
-            {
-                hasPublic ? "检测到公网地址，其他节点可直接连接。" : "未检测到公网地址，本机可能位于 NAT 后。"
-            };
-            if (peers.Count == 0)
-                lines.Add("当前无对等连接，可能无法获取或提供内容。");
-            else if (relayed > 0)
-                lines.Add($"其中 {relayed} 个经中继，吞吐可能受限。");
-            NetworkSummary = string.Join(" ", lines);
-        }
-        catch (OperationCanceledException)
-        {
-            PeerSummary = string.Empty;
-            NetworkSummary = "查询超时：节点响应过慢或未运行。";
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "读取网络连通性失败");
-            PeerSummary = string.Empty;
-            NetworkSummary = $"查询失败：{e.Message}";
-        }
-    }
-
-    /// <summary>多地址中是否存在非私有 IP（中继地址不算公网）</summary>
-    static bool IsPublicMultiaddr(string address)
-    {
-        if (address.Contains("/p2p-circuit", StringComparison.OrdinalIgnoreCase)) return false;
-
-        var parts = address.Split('/');
-        for (var i = 0; i + 1 < parts.Length; i++)
-        {
-            if (parts[i] is "ip4" or "ip6")
-                return !IsPrivateAddress(parts[i + 1]);
-        }
-        return false;
-    }
-
-    /// <summary>回环、私有网段、链路本地与 CGNAT 均按非公网处理</summary>
-    static bool IsPrivateAddress(string value)
-    {
-        if (!IPAddress.TryParse(value, out var ip)) return true;
-        if (IPAddress.IsLoopback(ip)) return true;
-
-        if (ip.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = ip.GetAddressBytes();
-            return b[0] == 0
-                || b[0] == 10
-                || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
-                || (b[0] == 192 && b[1] == 168)
-                || (b[0] == 169 && b[1] == 254)
-                || (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
-        }
-
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal) return true;
-            var b = ip.GetAddressBytes();
-            return (b[0] & 0xFE) == 0xFC;// fc00::/7
-        }
-
-        return true;
-    }
-
-    static string FormatSize(long bytes) => bytes >= 1024L * 1024 * 1024
-        ? $"{bytes / 1024.0 / 1024.0 / 1024.0:F1} GB"
-        : bytes >= 1024 * 1024
-            ? $"{bytes / 1024.0 / 1024.0:F1} MB"
-            : $"{bytes / 1024.0:F0} KB";
-
-    #endregion
-
     #region 配置读写
-
-    /// <summary>在资源管理器中打开数据根目录（按输入框当前值解析，不存在时自动创建）</summary>
-    [RelayCommand]
-    void OpenRootFolder()
-    {
-        try
-        {
-            var folder = DataRootPath;
-            Directory.CreateDirectory(folder);
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "打开数据根目录失败");
-            Log.Append($"打开数据根目录失败：{e.Message}");
-        }
-    }
 
     /// <summary>校验并保存配置；API 与网关立即生效，数据根目录需重启</summary>
     [RelayCommand]
@@ -1180,14 +861,28 @@ public partial class SettingsViewModel : PageViewModelBase
     public string AppVersionText { get; } =
         $"IPFS 媒体库  v{Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0"}";
 
+    /// <summary>版权声明：GPLv3 第 5(d) 条 Appropriate Legal Notices 的首项</summary>
+    public string CopyrightText { get; } = "Copyright (C) 2026 幻想";
+
+    /// <summary>GPLv3 第 5(d) 条要求界面告知无担保、可再分发与许可查看途径</summary>
+    public string LicenseNoticeText { get; } =
+        "本程序不提供任何担保。你可以在 GPL-3.0 条款下自由复制、修改与再分发，许可证全文见程序目录下的 LICENSE 文件。";
+
+    /// <summary>授权状态：当前为社区版，所有功能均不受限制</summary>
+    public string AuthorizationStateText { get; } = "社区版 · 功能无任何限制";
+
+    /// <summary>授权说明：强调不设功能限制</summary>
+    public string AuthorizationHintText { get; } = "所有功能均可免费使用，感谢你的支持。";
+
     /// <summary>在资源管理器中打开日志所在目录</summary>
     [RelayCommand]
     void OpenLogFolder()
     {
         try
         {
-            Directory.CreateDirectory(AppConfig.RootFolder);
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppConfig.RootFolder}\"") { UseShellExecute = true });
+            var folder = AppConfig.LogDirectory;
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
         }
         catch (Exception e)
         {
@@ -1195,6 +890,38 @@ public partial class SettingsViewModel : PageViewModelBase
             Log.Append($"打开日志目录失败：{e.Message}");
         }
     }
+
+    /// <summary>用记事本打开随包分发的 LICENSE 文件</summary>
+    [RelayCommand]
+    void OpenLicense() => OpenTextFile("LICENSE", "许可证文件");
+
+    /// <summary>用记事本打开随包分发的第三方组件声明</summary>
+    [RelayCommand]
+    void OpenThirdPartyNotices() => OpenTextFile("THIRD-PARTY-NOTICES.md", "第三方声明文件");
+
+    /// <summary>用记事本打开程序目录下的文本文件，缺失时写入状态栏</summary>
+    void OpenTextFile(string fileName, string displayName)
+    {
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, fileName);
+            if (!File.Exists(path))
+            {
+                Log.Append($"未找到{displayName} {fileName}。");
+                return;
+            }
+            Process.Start(new ProcessStartInfo("notepad.exe", $"\"{path}\"") { UseShellExecute = true });
+        }
+        catch (Exception e)
+        {
+            AppLog.Error(e, $"打开{displayName}失败");
+            Log.Append($"打开{displayName}失败：{e.Message}");
+        }
+    }
+
+    /// <summary>显示微信赞赏码</summary>
+    [RelayCommand]
+    Task ShowRewardCodeAsync() => Dialogs.ShowRewardCodeAsync();
 
     #endregion
 }

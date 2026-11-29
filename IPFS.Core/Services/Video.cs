@@ -22,7 +22,7 @@ public class Video : IDisposable
 
     /// <summary>播放 IPFS 网关上发布的流（按 CID 拉取）</summary>
     public void Play(FileData fileData, Action<string>? statusCallback) =>
-        PlayCore(new Uri($"{AppConfig.GatewayBaseUrl}/ipfs/{fileData.Cid}"), statusCallback, isStream: true);
+        PlayCore(new Uri($"{AppConfig.EffectiveGatewayBaseUrl}/ipfs/{fileData.Cid}"), statusCallback, isStream: true);
 
     /// <summary>播放本地文件</summary>
     public void Play(string path, Action<string>? statusCallback) =>

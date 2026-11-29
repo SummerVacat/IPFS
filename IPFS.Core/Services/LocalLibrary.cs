@@ -73,11 +73,20 @@ public sealed class LocalLibrary : INotifyPropertyChanged
     [JsonIgnore]
     public string PublishDirectoryPath => Path.Combine(AppConfig.RootFolder, "Publish", Id);
 
-    /// <summary>设置页展示的发布状态</summary>
+    /// <summary>设置页展示的发布状态；发布时间转成本地时区显示到分钟</summary>
     [JsonIgnore]
     public string PublishStateText => string.IsNullOrWhiteSpace(LastPublishedCid)
         ? "尚未发布"
-        : $"最近发布：{LastPublishedAt ?? "未知时间"}";
+        : $"最近发布：{FormatPublishedAt(LastPublishedAt)}";
+
+    /// <summary>历史数据存的是 ISO 8601（O 格式），显示时转本地时间，避免出现小数秒与时区偏移</summary>
+    static string FormatPublishedAt(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "未知时间";
+        return DateTimeOffset.TryParse(value, out var at)
+            ? at.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+            : value;
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

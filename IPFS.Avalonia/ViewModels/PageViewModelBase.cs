@@ -73,8 +73,28 @@ public interface IDialogService
     /// <summary>选择视频文件，取消时返回 null</summary>
     Task<string?> PickVideoFileAsync(string title);
 
+    /// <summary>选择指定类型的文件，取消时返回 null</summary>
+    Task<string?> PickFileAsync(string title, string filterName, IReadOnlyList<string> patterns);
+
+    /// <summary>
+    /// JSON 文本文本编辑对话框：用于修改仓库 config，取消时返回 null。
+    /// </summary>
+    /// <param name="title">窗口标题</param>
+    /// <param name="filePath">文件路径（只读展示）</param>
+    /// <param name="json">初始文本</param>
+    Task<string?> EditJsonAsync(string title, string filePath, string json);
+
     /// <summary>确认对话框</summary>
     Task<bool> ConfirmAsync(string title, string message);
+
+    /// <summary>
+    /// 单行文本输入对话框：用于新建 IPNS 密钥等命名场景，取消时返回 null。
+    /// </summary>
+    /// <param name="title">窗口标题</param>
+    /// <param name="message">说明文字</param>
+    /// <param name="initialValue">初始值</param>
+    /// <param name="validate">校验函数：返回 null 表示通过，否则返回错误提示</param>
+    Task<string?> PromptAsync(string title, string message, string initialValue, Func<string, string?> validate);
 
     /// <summary>
     /// 本地库编辑对话框：名称输入 + 可选发布密钥下拉。
@@ -95,6 +115,9 @@ public interface IDialogService
 
     /// <summary>复制文本到系统剪贴板</summary>
     Task CopyToClipboardAsync(string text);
+
+    /// <summary>显示微信赞赏码，供用户自愿支持开发</summary>
+    Task ShowRewardCodeAsync();
 }
 
 /// <summary>本地库编辑结果：库名称与发布密钥（未显示密钥时为 null）</summary>

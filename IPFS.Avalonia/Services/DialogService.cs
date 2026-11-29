@@ -4,6 +4,8 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using IPFS.ViewModels;
 
@@ -147,6 +149,234 @@ public sealed class DialogService(TopLevel owner) : IDialogService
             dialog.Close();
         };
         cancelButton.Click += (_, _) => dialog.Close();
+
+        await dialog.ShowDialog(window);
+        return result;
+    }
+
+    public async Task<string?> PickFileAsync(string title, string filterName, IReadOnlyList<string> patterns)
+    {
+        var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType(filterName) { Patterns = patterns.ToList() }]
+        });
+        return files.Count == 0 ? null : files[0].Path.LocalPath;
+    }
+
+    /// <summary>显示微信赞赏码；图片随程序集内嵌，不请求网络</summary>
+    public async Task ShowRewardCodeAsync()
+    {
+        //图片资源在对话框存续期间必须保持有效，关闭后再释放
+        using var bitmap = new Bitmap(AssetLoader.Open(new Uri("avares://IPFS.Avalonia/Assets/WeChatReward.png")));
+
+        var image = new Image
+        {
+            Source = bitmap,
+            Width = 300,
+            Height = 300,
+            Stretch = Stretch.Uniform
+        };
+        var hint = new TextBlock
+        {
+            Text = "如果这个程序对你有帮助，欢迎扫码支持开发。所有功能始终免费。",
+            FontSize = 12,
+            Opacity = 0.7,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center
+        };
+        var closeButton = new Button
+        {
+            Content = "关闭",
+            MinWidth = 80,
+            IsDefault = true,
+            IsCancel = true,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            HorizontalContentAlignment = HorizontalAlignment.Center
+        };
+
+        var panel = new StackPanel
+        {
+            Margin = new Thickness(16),
+            Spacing = 12,
+            Children = { image, hint, closeButton }
+        };
+        var dialog = new Window
+        {
+            Title = "赞赏支持",
+            Width = 360,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = panel
+        };
+
+        closeButton.Click += (_, _) => dialog.Close();
+        await dialog.ShowDialog(window);
+    }
+
+    public async Task<string?> EditJsonAsync(string title, string filePath, string json)
+    {
+        string? result = null;
+
+        var editor = new TextBox
+        {
+            Text = json,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.NoWrap,
+            FontFamily = new FontFamily("Consolas,Menlo,monospace"),
+            FontSize = 12,
+            MinHeight = 240,
+            AcceptsTab = true
+        };
+
+        var okButton = new Button
+        {
+            Content = "保存",
+            MinWidth = 80,
+            IsDefault = true,
+            HorizontalContentAlignment = HorizontalAlignment.Center
+        };
+        var cancelButton = new Button
+        {
+            Content = "取消",
+            MinWidth = 80,
+            IsCancel = true,
+            HorizontalContentAlignment = HorizontalAlignment.Center
+        };
+
+        //用 Grid 让编辑器占满中间剩余高度，窗口拉高时文本框跟着变高
+        var pathText = new TextBlock
+        {
+            Text = filePath,
+            FontSize = 11,
+            Opacity = 0.6,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        var buttonRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+            Children = { cancelButton, okButton }
+        };
+
+        var panel = new Grid
+        {
+            Margin = new Thickness(16),
+            RowDefinitions = new RowDefinitions("Auto,*,Auto"),
+            RowSpacing = 10
+        };
+        Grid.SetRow(pathText, 0);
+        Grid.SetRow(editor, 1);
+        Grid.SetRow(buttonRow, 2);
+        panel.Children.Add(pathText);
+        panel.Children.Add(editor);
+        panel.Children.Add(buttonRow);
+
+        var dialog = new Window
+        {
+            Title = title,
+            Width = 760,
+            Height = 620,
+            MinWidth = 600,
+            MinHeight = 420,
+            SizeToContent = SizeToContent.Manual,
+            CanResize = true,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = panel
+        };
+
+        okButton.Click += (_, _) =>
+        {
+            result = editor.Text ?? string.Empty;
+            dialog.Close();
+        };
+        cancelButton.Click += (_, _) => dialog.Close();
+
+        await dialog.ShowDialog(window);
+        return result;
+    }
+
+    public async Task<string?> PromptAsync(string title, string message, string initialValue,
+        Func<string, string?> validate)
+    {
+        string? result = null;
+        var input = new TextBox { Text = initialValue };
+        var error = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = Brushes.Firebrick,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false
+        };
+        var okButton = new Button
+        {
+            Content = "确定",
+            MinWidth = 80,
+            HorizontalContentAlignment = HorizontalAlignment.Center
+        };
+        var cancelButton = new Button
+        {
+            Content = "取消",
+            MinWidth = 80,
+            HorizontalContentAlignment = HorizontalAlignment.Center
+        };
+        var dialog = new Window
+        {
+            Title = title,
+            Width = 420,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(20),
+                Spacing = 12,
+                Children =
+                {
+                    new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                    input,
+                    error,
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { cancelButton, okButton }
+                    }
+                }
+            }
+        };
+
+        void Submit()
+        {
+            var value = input.Text?.Trim() ?? string.Empty;
+            var errorText = validate(value);
+            if (errorText != null)
+            {
+                //校验失败保留对话框，直接在输入框下方提示
+                error.Text = errorText;
+                error.IsVisible = true;
+                return;
+            }
+
+            result = value;
+            dialog.Close();
+        }
+
+        okButton.Click += (_, _) => Submit();
+        input.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) Submit();
+        };
+        cancelButton.Click += (_, _) => dialog.Close();
+        dialog.Opened += (_, _) =>
+        {
+            input.Focus();
+            input.SelectAll();
+        };
 
         await dialog.ShowDialog(window);
         return result;
