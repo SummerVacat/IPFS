@@ -166,8 +166,28 @@ public partial class HomeViewModel : PageViewModelBase
     [RelayCommand(CanExecute = nameof(CanUpload))]
     async Task UploadAsync()
     {
-        var service = CurrentService;
-        if (service == null) return;
+        await UploadToLibraryAsync(ActiveSource);
+    }
+
+    /// <summary>本地库右键「上传专辑」：上传到被右键的库，不受当前选中项影响</summary>
+    [RelayCommand(CanExecute = nameof(CanUploadToLibrary))]
+    async Task UploadToLibraryAsync(AlbumSource? source)
+    {
+        if (source?.Library is { } library)
+            await UploadAlbumAsync(library);
+    }
+
+    /// <summary>上传专辑到指定本地库：非当前库会先加载，但不切换当前视图</summary>
+    async Task UploadAlbumAsync(LocalLibrary library)
+    {
+        if (IsBusy) return;
+
+        var service = libraries.GetService(library);
+        if (!libraries.IsInitialized(library))
+        {
+            Log.SetStatus($"正在加载本地库[{library.Name}]…");
+            await libraries.GetInitializedAsync(library, Log.Progress);
+        }
 
         var path = await Dialogs.PickFolderAsync("选择专辑文件夹");
         if (string.IsNullOrEmpty(path)) return;
@@ -200,8 +220,17 @@ public partial class HomeViewModel : PageViewModelBase
         {
             uploadCts = null;
             IsUploading = false;
-            RefreshAlbums();
-            Log.Append($"列表已刷新，共 {Albums.Count} 个专辑。");
+            var isActive = string.Equals(ActiveSource?.Library?.Id, library.Id, StringComparison.Ordinal);
+            if (isActive)
+            {
+                RefreshAlbums();
+                Log.Append($"列表已刷新，共 {Albums.Count} 个专辑。");
+            }
+            else
+            {
+                //非当前库上传不切换视图，只提示结果
+                Log.Append($"已上传到本地库[{library.Name}]，切换到该库后可查看。");
+            }
             if (succeeded) Log.SetStatus($"上传完成：{Path.GetFileName(path)}");
             IsBusy = false;
         }
@@ -295,6 +324,8 @@ public partial class HomeViewModel : PageViewModelBase
 
     bool CanUpload() => !IsBusy && IsLocalSource;
 
+    bool CanUploadToLibrary(AlbumSource? source) => !IsBusy && source?.Library != null;
+
     bool CanRefresh() => !IsBusy;
 
     bool CanCancelUpload() => IsUploading;
@@ -302,6 +333,7 @@ public partial class HomeViewModel : PageViewModelBase
     protected override void OnBusyChanged(bool isBusy)
     {
         UploadCommand.NotifyCanExecuteChanged();
+        UploadToLibraryCommand.NotifyCanExecuteChanged();
         RefreshCommand.NotifyCanExecuteChanged();
     }
 

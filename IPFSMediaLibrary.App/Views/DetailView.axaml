@@ -14,7 +14,7 @@
             <Setter Property="Padding" Value="0" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource MediaOverlayForegroundBrush}" />
-            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="CornerRadius" Value="3" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style Selector="Button.player:pointerover /template/ ContentPresenter">
@@ -38,8 +38,8 @@
 			<Setter Property="Background" Value="Transparent" />
 		</Style>
         <Style Selector="Button.tool PathIcon">
-            <Setter Property="Width" Value="14" />
-            <Setter Property="Height" Value="14" />
+            <Setter Property="Width" Value="15" />
+            <Setter Property="Height" Value="15" />
         </Style>
 
         <!-- 进度条/音量条：圆点缩小、轨道变细 -->
@@ -152,7 +152,7 @@
                                ToolTip.Tip="{Binding Log.Status}" />
                 </Border>
                 <!-- 中部内容 -->
-                <ListBox ItemsSource="{Binding Files}" Margin="0,5,0,5"
+                <ListBox ItemsSource="{Binding Files}" CornerRadius="2" Margin="0,5,0,0"
                          SelectedItem="{Binding SelectedFile, Mode=TwoWay}"
                          DoubleTapped="OnFileDoubleTapped">
                     <ListBox.ItemTemplate>

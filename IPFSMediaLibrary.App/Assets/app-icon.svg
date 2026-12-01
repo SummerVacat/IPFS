@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4A9EFF"/>
+      <stop offset="1" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <polygon points="128,14 226.7,71 226.7,185 128,242 29.3,185 29.3,71" fill="url(#bg)"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <polygon points="128,14 226.7,71 226.7,185 128,242 29.3,185 29.3,71"/>
+  </g>
+  <g fill="none" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="3.2" stroke-linecap="round">
+    <line x1="128" y1="128" x2="128" y2="14"/>
+    <line x1="128" y1="128" x2="29.3" y2="185"/>
+    <line x1="128" y1="128" x2="226.7" y2="185"/>
+  </g>  <g fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="128" y1="128" x2="226.7" y2="71"/>
+    <line x1="128" y1="128" x2="128" y2="242"/>
+    <line x1="128" y1="128" x2="29.3" y2="71"/>
+  </g>  <g fill="url(#halo)">
+    <circle cx="128" cy="14" r="16"/>
+    <circle cx="226.7" cy="71" r="16"/>
+    <circle cx="226.7" cy="185" r="16"/>
+    <circle cx="128" cy="242" r="16"/>
+    <circle cx="29.3" cy="185" r="16"/>
+    <circle cx="29.3" cy="71" r="16"/>
+    <circle cx="128" cy="128" r="17"/>
+  </g>
+  <g fill="#FFFFFF">
+    <circle cx="128" cy="14" r="8"/>
+    <circle cx="226.7" cy="71" r="8"/>
+    <circle cx="226.7" cy="185" r="8"/>
+    <circle cx="128" cy="242" r="8"/>
+    <circle cx="29.3" cy="185" r="8"/>
+    <circle cx="29.3" cy="71" r="8"/>
+    <circle cx="128" cy="128" r="9"/>
+  </g>
+</svg>

@@ -36,6 +36,18 @@ public partial class HomeView : UserControl
         vm.MenuSource = source;
 
         var menu = new ContextMenu();
+        if (source.IsLocal)
+        {
+            //上传入口放在最上方，目标为被右键的本地库
+            menu.Items.Add(new MenuItem
+            {
+                Header = "上传专辑",
+                Command = vm.UploadToLibraryCommand,
+                CommandParameter = source
+            });
+            menu.Items.Add(new Separator());
+        }
+
         if (source.Subscription is { } sub)
         {
             var update = new MenuItem
@@ -52,7 +64,6 @@ public partial class HomeView : UserControl
             menu.Items.Add(new Separator());
         }
 
-        menu.Items.Add(new MenuItem { Header = "新建本地库", Command = vm.CreateLibraryCommand });
         if (source.Library is { } library)
         {
             menu.Items.Add(new MenuItem { Header = "重命名", Command = vm.RenameLibraryCommand });
@@ -67,6 +78,10 @@ public partial class HomeView : UserControl
             menu.Items.Add(new MenuItem { Header = "打开目录", Command = vm.OpenLibraryFolderCommand });
             menu.Items.Add(new MenuItem { Header = "删除本地库", Command = vm.DeleteLibraryCommand });
         }
+
+        //新建本地库与选中项无关，与远程库菜单一样固定放在最下方
+        if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem { Header = "新建本地库", Command = vm.CreateLibraryCommand });
 
         menu.Open(target);
     }

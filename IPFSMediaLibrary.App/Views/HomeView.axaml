@@ -85,7 +85,7 @@
                     Background="Transparent" BorderThickness="0">
                 <Border Background="{DynamicResource CardBackgroundBrush}"
                         BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
-                        CornerRadius="4" Padding="10,6">
+                        CornerRadius="3" Padding="10,6">
                     <Panel>
                         <Grid ColumnDefinitions="56,*,Auto">
                             <Border Grid.Column="0" Width="52" Height="52"
