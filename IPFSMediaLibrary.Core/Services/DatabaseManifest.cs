@@ -1,4 +1,5 @@
 ﻿using System.Security.Cryptography;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace IPFSMediaLibrary;
@@ -21,7 +22,8 @@ public sealed class DatabaseManifest
     static readonly JsonSerializerOptions jsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
     public int Schema { get; set; } = CurrentSchema;

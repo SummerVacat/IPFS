@@ -1,9 +1,9 @@
 对应源码获取说明
 
-本程序「IPFS 媒体库」（IPFSMediaLibrary，版本 0.4.0）以 GNU General Public License
+本程序「IPFS 媒体库」（IPFSMediaLibrary，版本 0.4.2）以 GNU General Public License
 v3.0 或更高版本（GPL-3.0-or-later）发布。
 
-对应源码（Corresponding Source）以 IPFSMediaLibrary-0.4.0-src.zip 的形式，与本程序的
+对应源码（Corresponding Source）以 IPFSMediaLibrary-0.4.2-src.zip 的形式，与本程序的
 发布文件一同提供，位于同一发布目录下。
 
 源码包内容包括：
@@ -17,4 +17,4 @@ v3.0 或更高版本（GPL-3.0-or-later）发布。
 本程序以未修改的动态库/可执行文件形式使用 libvlc 与 kubo，用户可自行替换
 libvlc/win-x64 下的动态库文件与 Node/ipfs.exe。
 
-发布日期：2026-11-30
+发布日期：2026-12-01

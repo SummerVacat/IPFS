@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace IPFSMediaLibrary;
@@ -31,7 +32,11 @@ public sealed class BackupService
     public static readonly TimeSpan AutoThrottle = TimeSpan.FromMinutes(2);
 
     const string SnapshotExtension = ".zip";
-    static readonly JsonSerializerOptions jsonOptions = new() { WriteIndented = true };
+    static readonly JsonSerializerOptions jsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
     static readonly string[] LogFileNames = ["app-error.log", "app-error.log.1", "node.log", "node.log.1"];
 
     readonly string programRoot;

@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace IPFSMediaLibrary.Node;
@@ -5,9 +7,12 @@ namespace IPFSMediaLibrary.Node;
 /// <summary>密钥备份状态：数量、备份时间与来源仓库</summary>
 public sealed record KeyBackupStatus(int Count, DateTimeOffset CreatedAt, string RepositoryPath);
 
-/// <summary>密钥包中的密钥记录（节点就绪时记录名称与 IPNS ID）</summary>
+/// <summary>密钥包中的密钥记录：keystore 文件名与对应的密钥名、IPNS ID</summary>
 public sealed class KeyBackupEntry
 {
+    /// <summary>对应 keystore 中的文件名（key_ 开头）</summary>
+    public string File { get; set; } = string.Empty;
+
     public string Name { get; set; } = string.Empty;
 
     public string Id { get; set; } = string.Empty;
@@ -28,7 +33,7 @@ public sealed class KeyBackupManifest
     /// <summary>备份的密钥文件名</summary>
     public List<string> Files { get; set; } = [];
 
-    /// <summary>密钥名与 IPNS ID，节点未运行时为空</summary>
+    /// <summary>每个备份文件的密钥名与 IPNS ID；名称由文件名反解或节点 API 提供</summary>
     public List<KeyBackupEntry> Keys { get; set; } = [];
 }
 
@@ -42,7 +47,11 @@ public sealed class NodeBackupService
     public const string ManifestFileName = "backup-manifest.json";
     public const string NodeSettingsFileName = "node.json";
 
-    static readonly JsonSerializerOptions jsonOptions = new() { WriteIndented = true };
+    static readonly JsonSerializerOptions jsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
 
     readonly IpfsNodeService node;
     readonly Func<string> backupFolderProvider;
@@ -165,13 +174,13 @@ public sealed class NodeBackupService
             foreach (var file in keyFiles)
             {
                 token.ThrowIfCancellationRequested();
-                File.Copy(file, Path.Combine(folder, Path.GetFileName(file)), overwrite: true);
+                CopyOverwrite(file, Path.Combine(folder, Path.GetFileName(file)));
             }
 
             //每次备份都同步覆盖 node.json，保证仓库路径与密钥来自同一状态
             var nodeJson = IpfsNodeService.SettingsFilePath;
             if (File.Exists(nodeJson))
-                File.Copy(nodeJson, Path.Combine(folder, NodeSettingsFileName), overwrite: true);
+                CopyOverwrite(nodeJson, Path.Combine(folder, NodeSettingsFileName));
 
             var manifest = new KeyBackupManifest
             {
@@ -181,18 +190,37 @@ public sealed class NodeBackupService
                 Files = keyFiles.Select(Path.GetFileName).Where(name => name != null).Select(name => name!).ToList()
             };
 
-            //节点就绪时补上密钥名与 IPNS ID，便于查看；self 不参与备份
+            //以文件为主生成记录：节点未就绪时也能从文件名反解密钥名
+            var entries = new Dictionary<string, KeyBackupEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in keyFiles)
+            {
+                var fileName = Path.GetFileName(file);
+                var entry = new KeyBackupEntry { File = fileName };
+                if (TryDecodeKeyFileName(fileName, out var decoded)) entry.Name = decoded;
+                entries[fileName] = entry;
+            }
+
+            //节点就绪时用 API 的名称与 IPNS ID 覆盖反解结果，保证名称准确
             if (node.IsReady)
             {
                 var (keys, _) = await node.ListKeysAsync(token);
                 if (keys != null)
                 {
-                    manifest.Keys = keys
-                        .Where(key => !string.Equals(key.Name, "self", StringComparison.OrdinalIgnoreCase))
-                        .Select(key => new KeyBackupEntry { Name = key.Name, Id = key.Id })
-                        .ToList();
+                    foreach (var key in keys)
+                    {
+                        if (string.Equals(key.Name, "self", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!entries.TryGetValue(EncodeKeyFileName(key.Name), out var entry)) continue;
+                        entry.Name = key.Name;
+                        entry.Id = key.Id;
+                    }
                 }
             }
+
+            manifest.Keys = entries.Values
+                .OrderBy(entry => string.IsNullOrEmpty(entry.Name) ? 1 : 0)
+                .ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(entry => entry.File, StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             File.WriteAllText(Path.Combine(folder, ManifestFileName), JsonSerializer.Serialize(manifest, jsonOptions));
             AppLog.Write($"已备份 {keyFiles.Count} 个 IPNS 密钥到 {folder}。");
@@ -251,7 +279,7 @@ public sealed class NodeBackupService
                 var name = Path.GetFileName(file);
                 if (!name.StartsWith("key_", StringComparison.Ordinal))
                     name = "key_" + name;
-                File.Copy(file, Path.Combine(keystore, name), overwrite: true);
+                CopyOverwrite(file, Path.Combine(keystore, name));
             }
 
             AppLog.Write($"已导入 {keyFiles.Count} 个 IPNS 密钥到仓库 {repository}。");
@@ -275,5 +303,87 @@ public sealed class NodeBackupService
         var name = Path.GetFileName(path);
         return name.StartsWith("key_", StringComparison.Ordinal) ||
                name.EndsWith(".key", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>覆盖复制文件：目标存在时先去掉只读属性，kubo 密钥带只读，直接覆盖会被拒绝</summary>
+    static void CopyOverwrite(string source, string destination)
+    {
+        if (File.Exists(destination))
+        {
+            var attributes = File.GetAttributes(destination);
+            if (attributes.HasFlag(FileAttributes.ReadOnly))
+                File.SetAttributes(destination, attributes & ~FileAttributes.ReadOnly);
+        }
+        File.Copy(source, destination, overwrite: true);
+    }
+
+    /// <summary>kubo keystore 文件名：key_ + UTF-8 密钥名的小写 base32（a-z2-7、无填充）</summary>
+    static string EncodeKeyFileName(string keyName)
+        => "key_" + ToBase32(Encoding.UTF8.GetBytes(keyName));
+
+    /// <summary>反解 keystore 文件名；不是 kubo 标准命名或内容不可读时返回 false</summary>
+    static bool TryDecodeKeyFileName(string fileName, out string keyName)
+    {
+        keyName = string.Empty;
+        if (!fileName.StartsWith("key_", StringComparison.Ordinal)) return false;
+        var encoded = fileName["key_".Length..].ToLowerInvariant();
+        if (encoded.Length == 0) return false;
+        //标准命名只含 a-z2-7；带 . 等字符的是手工导入文件，不做猜测
+        foreach (var c in encoded)
+        {
+            if (!((c >= 'a' && c <= 'z') || (c >= '2' && c <= '7'))) return false;
+        }
+
+        try
+        {
+            var name = new UTF8Encoding(false, true).GetString(FromBase32(encoded));
+            if (name.Length == 0 || name.Any(char.IsControl)) return false;
+            keyName = name;
+            return true;
+        }
+        catch (Exception)
+        {
+            //非法 base32 或非 UTF-8 内容：保留文件记录，不推断名称
+            return false;
+        }
+    }
+
+    const string Base32Alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+
+    static string ToBase32(byte[] data)
+    {
+        var builder = new StringBuilder((data.Length * 8 + 4) / 5);
+        int buffer = 0, bits = 0;
+        foreach (var b in data)
+        {
+            buffer = (buffer << 8) | b;
+            bits += 8;
+            while (bits >= 5)
+            {
+                builder.Append(Base32Alphabet[(buffer >> (bits - 5)) & 31]);
+                bits -= 5;
+            }
+        }
+        if (bits > 0) builder.Append(Base32Alphabet[(buffer << (5 - bits)) & 31]);
+        return builder.ToString();
+    }
+
+    static byte[] FromBase32(string text)
+    {
+        var bytes = new List<byte>(text.Length * 5 / 8 + 1);
+        int buffer = 0, bits = 0;
+        foreach (var c in text)
+        {
+            var value = Base32Alphabet.IndexOf(c);
+            if (value < 0) throw new FormatException("非法的 base32 字符。");
+            buffer = (buffer << 5) | value;
+            bits += 5;
+            if (bits >= 8)
+            {
+                bytes.Add((byte)((buffer >> (bits - 8)) & 0xFF));
+                bits -= 8;
+            }
+        }
+        return bytes.ToArray();
     }
 }

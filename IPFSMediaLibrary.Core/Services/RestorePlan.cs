@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace IPFSMediaLibrary;
@@ -44,7 +45,11 @@ public sealed class RestorePlan
     /// <summary>恢复标记文件名：位于程序目录 Data 下</summary>
     public const string PendingFileName = "restore-pending.json";
 
-    static readonly JsonSerializerOptions jsonOptions = new() { WriteIndented = true };
+    static readonly JsonSerializerOptions jsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
 
     RestorePlan(string zipPath, bool includeLogs, IReadOnlyList<BackupFileEntry> files)
     {

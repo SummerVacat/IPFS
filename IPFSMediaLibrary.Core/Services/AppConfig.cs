@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using System.Text.Encodings.Web;
+using System.Text.Json;
 
 namespace IPFSMediaLibrary;
 
@@ -20,7 +21,11 @@ public static class AppConfig
     /// <summary>允许的定时更新间隔（分钟）</summary>
     public static readonly int[] AutoUpdateIntervals = [10, 30, 60, 360, 1440];
 
-    static readonly JsonSerializerOptions jsonOptions = new() { WriteIndented = true };
+    static readonly JsonSerializerOptions jsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
 
     /// <summary>
     /// 数据根目录绝对路径：数据库、订阅缓存与发布暂存都放在这里。

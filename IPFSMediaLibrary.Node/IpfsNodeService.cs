@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -29,7 +30,11 @@ public sealed partial class IpfsNodeService : INodeStatus, IDisposable
     /// <summary>节点日志滚动阈值（字节）</summary>
     const long NodeLogMaxBytes = 2 * 1024 * 1024;
 
-    static readonly JsonSerializerOptions jsonOptions = new() { WriteIndented = true };
+    static readonly JsonSerializerOptions jsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
 
     readonly SemaphoreSlim operationGate = new(1, 1);
     readonly object stateGate = new();
