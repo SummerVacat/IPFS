@@ -1281,7 +1281,8 @@ public sealed partial class IpfsNodeService : INodeStatus, IDisposable
         }
         catch (Exception e)
         {
-            AppLog.Error(e, "读取 IPNS 密钥失败");
+            //状态切换瞬间 API 可能已关闭，此时不记错误，只返回提示
+            if (IsReady) AppLog.Error(e, "读取 IPNS 密钥失败");
             return (null, $"读取 IPNS 密钥失败：{e.Message}");
         }
     }

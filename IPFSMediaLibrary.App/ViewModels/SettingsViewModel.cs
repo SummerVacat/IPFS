@@ -408,6 +408,11 @@ public partial class SettingsViewModel : PageViewModelBase
     public async Task<bool> ChangeLibraryKeyAsync(LocalLibrary? library, string? keyName)
     {
         if (library == null || string.IsNullOrWhiteSpace(keyName)) return false;
+        if (!node.IsReady)
+        {
+            Log.Append("节点未就绪，请等待启动完成后再修改发布密钥。");
+            return false;
+        }
 
         var error = await libraries.SetPublishKeyAsync(library, keyName);
         if (error != null)

@@ -164,7 +164,7 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
                 SelectedFile = Files.FirstOrDefault(f => SpecialRank(f) == 2) ?? Files[0];
 
             await LoadAlbumInfoAsync(previewCts.Token);
-            Log.SetStatus("就绪");
+            Log.SetStatus("加载完成");
         }
         catch (OperationCanceledException)
         {

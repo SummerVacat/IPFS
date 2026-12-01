@@ -106,6 +106,9 @@ public partial class HomeViewModel : PageViewModelBase
     /// <summary>当前是否为本地数据源（远程模式下隐藏上传等写操作）</summary>
     public bool IsLocalSource => ActiveSource?.IsLocal ?? true;
 
+    /// <summary>节点 API 是否已就绪（内置节点启动完成或外部节点可用）</summary>
+    public bool IsNodeReady => nodeStatus.IsReady;
+
     /// <summary>当前数据源对应的本地库服务；远程源返回 null</summary>
     IPFSService? CurrentService =>
         ActiveSource?.Library is { } library ? libraries.GetService(library) : null;
@@ -1024,6 +1027,11 @@ public partial class HomeViewModel : PageViewModelBase
     async Task CopyLibraryShareTextAsync()
     {
         if (MenuSource?.Library is not { } library) return;
+        if (!IsNodeReady)
+        {
+            Log.Append("节点未就绪，请等待节点启动完成后再复制分享文本。");
+            return;
+        }
 
         string? keyId = null;
         try
@@ -1097,6 +1105,12 @@ public partial class HomeViewModel : PageViewModelBase
     /// <summary>切换某库的发布密钥，并询问是否立即发布（默认立即发布）</summary>
     public async Task ChangePublishKeyAsync(LocalLibrary library, string keyName)
     {
+        if (!IsNodeReady)
+        {
+            Log.Append("节点未就绪，请等待节点启动完成后再修改发布密钥。");
+            return;
+        }
+
         var error = await libraries.SetPublishKeyAsync(library, keyName);
         if (error != null)
         {
@@ -1115,6 +1129,8 @@ public partial class HomeViewModel : PageViewModelBase
     /// <summary>读取节点上的 IPNS 密钥名（右键发布子菜单与新库对话框使用）</summary>
     public async Task<IReadOnlyList<string>> LoadPublishKeyNamesAsync()
     {
+        //节点启动中或已停止时不发请求，避免日志出现连接拒绝
+        if (!IsNodeReady) return [];
         try
         {
             var keys = await IPFSHttpAPI.GetIPNSAsync();
@@ -1124,7 +1140,7 @@ public partial class HomeViewModel : PageViewModelBase
         }
         catch (Exception ex)
         {
-            AppLog.Error(ex, "读取 IPNS 密钥失败");
+            if (IsNodeReady) AppLog.Error(ex, "读取 IPNS 密钥失败");
             Log.Append($"读取 IPNS 密钥失败：{ex.Message}");
             return [];
         }

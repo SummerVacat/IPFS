@@ -36,16 +36,29 @@ public partial class HomeView : UserControl
         vm.MenuSource = source;
 
         var menu = new ContextMenu();
-        if (source.IsLocal)
+        if (source.Library is { } library)
         {
-            //上传入口放在最上方，目标为被右键的本地库
+            //分享相关操作集中放在第一部分：上传、发布、复制分享文本
             menu.Items.Add(new MenuItem
             {
                 Header = "上传专辑",
                 Command = vm.UploadToLibraryCommand,
                 CommandParameter = source
             });
+
+            var publish = new MenuItem { Header = "发布到 IPNS" };
+            //先放占位子项：让菜单首次测量就为子菜单箭头留出宽度，避免异步填充后箭头被裁掉
+            publish.Items.Add(new MenuItem { Header = "正在读取密钥…", IsEnabled = false });
+            menu.Items.Add(publish);
+            _ = FillPublishMenuAsync(vm, library, publish);
+
+            menu.Items.Add(new MenuItem { Header = "复制分享文本", Command = vm.CopyLibraryShareTextCommand });
+
+            //库维护操作单独一组
             menu.Items.Add(new Separator());
+            menu.Items.Add(new MenuItem { Header = "重命名", Command = vm.RenameLibraryCommand });
+            menu.Items.Add(new MenuItem { Header = "打开目录", Command = vm.OpenLibraryFolderCommand });
+            menu.Items.Add(new MenuItem { Header = "删除本地库", Command = vm.DeleteLibraryCommand });
         }
 
         if (source.Subscription is { } sub)
@@ -61,22 +74,6 @@ public partial class HomeView : UserControl
                 ? "快照订阅不跟随更新，如需新版本请重新订阅新的 CID。"
                 : "从 IPNS 解析并下载最新版本");
             menu.Items.Add(update);
-            menu.Items.Add(new Separator());
-        }
-
-        if (source.Library is { } library)
-        {
-            menu.Items.Add(new MenuItem { Header = "重命名", Command = vm.RenameLibraryCommand });
-
-            var publish = new MenuItem { Header = "发布到 IPNS" };
-            //先放占位子项：让菜单首次测量就为子菜单箭头留出宽度，避免异步填充后箭头被裁掉
-            publish.Items.Add(new MenuItem { Header = "正在读取密钥…", IsEnabled = false });
-            menu.Items.Add(publish);
-            _ = FillPublishMenuAsync(vm, library, publish);
-
-            menu.Items.Add(new MenuItem { Header = "复制分享文本", Command = vm.CopyLibraryShareTextCommand });
-            menu.Items.Add(new MenuItem { Header = "打开目录", Command = vm.OpenLibraryFolderCommand });
-            menu.Items.Add(new MenuItem { Header = "删除本地库", Command = vm.DeleteLibraryCommand });
         }
 
         //新建本地库与选中项无关，与远程库菜单一样固定放在最下方
@@ -94,7 +91,11 @@ public partial class HomeView : UserControl
         publish.Items.Clear();
         if (keys.Count == 0)
         {
-            publish.Items.Add(new MenuItem { Header = "未读取到密钥，请在设置页重试", IsEnabled = false });
+            publish.Items.Add(new MenuItem
+            {
+                Header = vm.IsNodeReady ? "未读取到密钥，请在设置页重试" : "节点未就绪，请稍后重试",
+                IsEnabled = false
+            });
             return;
         }
 
