@@ -696,7 +696,7 @@ public partial class SettingsViewModel : PageViewModelBase
     [RelayCommand]
     async Task BrowseBackupFolderAsync()
     {
-        var folder = await Dialogs.PickFolderAsync("选择备份位置");
+        var folder = await Dialogs.PickFolderAsync("选择备份位置", AppConfig.BackupFolder);
         if (string.IsNullOrWhiteSpace(folder)) return;
 
         var error = AppConfig.TrySaveBackupFolder(folder);
@@ -744,7 +744,7 @@ public partial class SettingsViewModel : PageViewModelBase
     [RelayCommand(CanExecute = nameof(CanRestoreFromBackup))]
     async Task RestoreFromBackupAsync()
     {
-        var zip = await Dialogs.PickFileAsync("选择备份文件", "备份包", ["*.zip"]);
+        var zip = await Dialogs.PickFileAsync("选择备份文件", "备份包", ["*.zip"], backup.BackupFolder);
         if (string.IsNullOrWhiteSpace(zip)) return;
 
         var plan = BackupService.ValidatePackage(zip, out var error);

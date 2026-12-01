@@ -17,6 +17,8 @@
             <MenuItem Header="打开" Command="{Binding OpenCommand}" />
             <MenuItem Header="下载打包文件" Command="{Binding DownloadArchiveCommand}" />
             <MenuItem Header="下载专辑" Command="{Binding DownloadFolderCommand}" />
+            <MenuItem Header="打开下载目录"
+                      Command="{Binding $parent[ItemsControl].((vm:HomeViewModel)DataContext).OpenDownloadFolderCommand}" />
             <MenuItem Header="复制 CID" Command="{Binding CopyCidCommand}" />
             <MenuItem Header="{Binding CacheMenuText}" Command="{Binding CacheCommand}"
                       IsVisible="{Binding IsCacheMenuVisible}" />

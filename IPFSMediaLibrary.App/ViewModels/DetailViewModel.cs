@@ -280,14 +280,15 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
     async Task DownloadFileAsync(FileData? file)
     {
         if (file == null) return;
-        var path = await Dialogs.PickFolderAsync($"下载「{file.Name}」到…");
+        var path = await Dialogs.PickFolderAsync($"下载「{file.Name}」到…", AppConfig.DownloadFolder);
         if (string.IsNullOrEmpty(path)) return;
 
         IsBusy = true;
         try
         {
             Log.SetStatus($"下载 {file.Name} …");
-            await IPFSHttpAPI.DownloadFileAsync(file, path);
+            await IPFSHttpAPI.DownloadFileAsync(file, path, Log.Progress);
+            AppConfig.SaveDownloadFolder(path);
             Log.Append($"文件「{file.Name}」下载完成：{Path.Combine(path, file.Name)}");
             Log.SetStatus("下载完成");
         }

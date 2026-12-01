@@ -252,21 +252,33 @@ public class IPFSHttpAPI
     /// </summary>
     /// <param name="fileData">IPFS文件信息</param>
     /// <param name="path">下载路径</param>
+    /// <param name="progress">进度提示：每累计约 1 MB 上报一次</param>
+    /// <param name="token">取消令牌</param>
     /// <returns></returns>
-    public static async Task DownloadFileAsync(FileData fileData, string path)
+    public static async Task DownloadFileAsync(FileData fileData, string path,
+        IProgress<string>? progress = null, CancellationToken token = default)
     {
         fileData.CurrentSize = 0;
-        using Stream stream = await DownloadAsync(BuildCommand("cat", fileData.Cid));
+        using Stream stream = await DownloadAsync(BuildCommand("cat", fileData.Cid), token);
 
         if (!Directory.Exists(path)) Directory.CreateDirectory(path);
         path += "/" + fileData.Name!;
         byte[] buffer = new byte[81920]; int length;
+        long received = 0, lastReport = 0;
         using FileStream file = new(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
-        while ((length = await stream.ReadAsync(buffer)) != 0)
+        while ((length = await stream.ReadAsync(buffer, token)) != 0)
         {
             fileData.CurrentSize = length;
-            await file.WriteAsync(buffer.AsMemory(0, length));
+            await file.WriteAsync(buffer.AsMemory(0, length), token);
+            received += length;
+            if (received - lastReport >= ProgressReportBytes)
+            {
+                lastReport = received;
+                progress?.Report($"已下载 {FormatBytes(received)}");
+            }
         }
+        //末尾补报一次，避免最后不足 1 MB 的字节没有反馈
+        if (received != lastReport) progress?.Report($"已下载 {FormatBytes(received)}");
         fileData.Size = fileData.CurrentSize ?? 0;
     }
     /// <summary>
@@ -274,20 +286,40 @@ public class IPFSHttpAPI
     /// </summary>
     /// <param name="folderData">IPFS文件夹信息</param>
     /// <param name="path">下载路径</param>
+    /// <param name="progress">进度提示：每累计约 1 MB 上报一次</param>
+    /// <param name="token">取消令牌</param>
     /// <returns></returns>
-    public static async Task DownloadFolderAsync(FolderData folderData, string path)
+    public static async Task DownloadFolderAsync(FolderData folderData, string path,
+        IProgress<string>? progress = null, CancellationToken token = default)
     {
         var url = BuildCommand("get", folderData.Hash);
-        using Stream stream = await DownloadAsync(url);
+        using Stream stream = await DownloadAsync(url, token);
 
         if (!Directory.Exists(path)) Directory.CreateDirectory(path);
-        path += "/" + $"{folderData.Name}.tar";
+        var fullPath = Path.Combine(path, $"{folderData.Name}.tar");
         byte[] buffer = new byte[81920]; int length;
-        using var fileStream = File.Create(path);
-        while ((length = await stream.ReadAsync(buffer)) > 0)
+        long received = 0, lastReport = 0;
+        try
         {
-            await fileStream.WriteAsync(buffer.AsMemory(0, length));
+            using var fileStream = File.Create(fullPath);
+            while ((length = await stream.ReadAsync(buffer, token)) > 0)
+            {
+                await fileStream.WriteAsync(buffer.AsMemory(0, length), token);
+                received += length;
+                if (received - lastReport >= ProgressReportBytes)
+                {
+                    lastReport = received;
+                    progress?.Report($"已接收 {FormatBytes(received)}");
+                }
+            }
         }
+        catch
+        {
+            //取消或失败时删除半截 tar，避免与完整包混淆
+            TryDeleteFile(fullPath);
+            throw;
+        }
+        if (received != lastReport) progress?.Report($"已接收 {FormatBytes(received)}");
     }
     /// <summary>
     /// 下载整个文件夹并解包为本地目录，顶层目录使用专辑名而不是 CID。
@@ -422,6 +454,25 @@ public class IPFSHttpAPI
             //清理残留失败无需上报，避免掩盖真正的下载异常
         }
     }
+
+    /// <summary>进度上报阈值：累计约 1 MB 报一次，避免状态行刷屏</summary>
+    const long ProgressReportBytes = 1024 * 1024;
+
+    /// <summary>把字节数格式化为便于阅读的 MB 文本</summary>
+    static string FormatBytes(long bytes) => $"{bytes / 1024d / 1024d:F1} MB";
+
+    /// <summary>尽力删除单个文件，清理失败不影响原始异常</summary>
+    static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            //清理残留失败无需上报，避免掩盖真正的下载异常
+        }
+    }
     #endregion
 
     #region 目录与 IPNS
@@ -495,14 +546,16 @@ public class IPFSHttpAPI
             return null;
         }
     }
+
     /// <summary>
     /// 把已经上传到节点的 CID 发布到 IPNS
     /// </summary>
     /// <param name="cid">已上传内容的 CID（数据库目录或单文件）</param>
     /// <param name="ipnsName">ipns名称</param>
-    /// <param name="lifetime">生命周期</param>
+    /// <param name="lifetime">生命周期，默认 48 小时（DHT 保留上限）</param>
     /// <returns>发布后的 IPNS 值</returns>
-    public static async Task<string?> PublishIPNSAsync(string cid, string ipnsName = "self", string lifetime = "24h", IProgress<string>? progress = null, CancellationToken token = default)
+    public static async Task<string?> PublishIPNSAsync(string cid, string ipnsName = "self", string lifetime = "48h", 
+        IProgress<string>? progress = null, CancellationToken token = default)
     {
         var newCid = ToBareCid(cid);
         if (newCid == null) throw new ArgumentException("发布内容 CID 不能为空。", nameof(cid));

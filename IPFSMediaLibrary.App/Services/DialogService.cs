@@ -21,14 +21,33 @@ public sealed class DialogService(TopLevel owner) : IDialogService
     readonly Window window = owner as Window
         ?? throw new ArgumentException("确认框需要 Window 类型的宿主。", nameof(owner));
 
-    public async Task<string?> PickFolderAsync(string title)
+    public async Task<string?> PickFolderAsync(string title, string? suggestedFolder = null)
     {
         var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
             Title = title,
-            AllowMultiple = false
+            AllowMultiple = false,
+            SuggestedStartLocation = await TryGetStartFolderAsync(suggestedFolder, isFile: false)
         });
         return folders.Count == 0 ? null : folders[0].Path.LocalPath;
+    }
+
+    /// <summary>把本地路径转换为选择器起点；路径不存在时返回 null，退回系统默认位置</summary>
+    async Task<IStorageFolder?> TryGetStartFolderAsync(string? path, bool isFile)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        //文件选择器允许直接传入目录作为起点；其余情况取所在目录
+        var directory = isFile && !Directory.Exists(path) ? Path.GetDirectoryName(path) : path;
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return null;
+        try
+        {
+            return await owner.StorageProvider.TryGetFolderFromPathAsync(directory);
+        }
+        catch (Exception)
+        {
+            //起点获取失败不应阻断选择流程，交给系统默认位置
+            return null;
+        }
     }
 
     public async Task<string?> PickVideoFileAsync(string title)
@@ -154,12 +173,19 @@ public sealed class DialogService(TopLevel owner) : IDialogService
         return result;
     }
 
-    public async Task<string?> PickFileAsync(string title, string filterName, IReadOnlyList<string> patterns)
+    public async Task<string?> PickFileAsync(string title, string filterName, IReadOnlyList<string> patterns,
+        string? suggestedFile = null)
     {
+        //传入目录时不预填文件名，只定位目录
+        var suggestedName = string.IsNullOrWhiteSpace(suggestedFile) || Directory.Exists(suggestedFile)
+            ? null
+            : Path.GetFileName(suggestedFile);
         var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = title,
             AllowMultiple = false,
+            SuggestedStartLocation = await TryGetStartFolderAsync(suggestedFile, isFile: true),
+            SuggestedFileName = suggestedName,
             FileTypeFilter = [new FilePickerFileType(filterName) { Patterns = patterns.ToList() }]
         });
         return files.Count == 0 ? null : files[0].Path.LocalPath;

@@ -37,8 +37,8 @@ public sealed record NodeIpnsKeyItem(
 /// </summary>
 public partial class NodeViewModel : PageViewModelBase
 {
-    /// <summary>IPNS 最近发布超过该时长给出续期提醒</summary>
-    static readonly TimeSpan IpnsRenewHint = TimeSpan.FromHours(20);
+    /// <summary>IPNS 最近发布超过该时长给出续期提醒（48 小时有效期，提前 8 小时提醒）</summary>
+    static readonly TimeSpan IpnsRenewHint = TimeSpan.FromHours(40);
 
     /// <summary>连通性查询超时</summary>
     static readonly TimeSpan ShareStatusTimeout = TimeSpan.FromSeconds(5);
@@ -413,7 +413,10 @@ public partial class NodeViewModel : PageViewModelBase
     [RelayCommand]
     async Task BrowseExecutableAsync()
     {
-        var file = await Dialogs.PickFileAsync("选择 ipfs.exe", "可执行文件", ["*.exe"]);
+        //起点优先用当前程序路径；未找到时定位到程序目录\Node\ipfs.exe
+        var suggested = node.ResolveExecutablePath()
+                        ?? Path.Combine(IpfsNodeService.NodeDirectory, "ipfs.exe");
+        var file = await Dialogs.PickFileAsync("选择 ipfs.exe", "可执行文件", ["*.exe"], suggested);
         if (string.IsNullOrWhiteSpace(file)) return;
 
         var settings = node.Settings.Clone();
@@ -648,7 +651,7 @@ public partial class NodeViewModel : PageViewModelBase
     [RelayCommand]
     async Task BrowseRepositoryAsync()
     {
-        var folder = await Dialogs.PickFolderAsync("选择 IPFS 仓库文件夹");
+        var folder = await Dialogs.PickFolderAsync("选择 IPFS 仓库文件夹", RepositoryPathInput);
         if (string.IsNullOrWhiteSpace(folder)) return;
         RepositoryPathInput = folder;
         NodeMessage = "已选择路径，尚未采用；请确认检查结果后点击「使用此仓库并启动」。";
@@ -1256,7 +1259,7 @@ public partial class NodeViewModel : PageViewModelBase
                 {
                     text = $"最近发布：{publishedAt:yyyy-MM-dd HH:mm}";
                     needsRenew = DateTimeOffset.Now - publishedAt > IpnsRenewHint;
-                    if (needsRenew) text += "（超过 20 小时，建议续期）";
+                    if (needsRenew) text += "（超过 40 小时，建议续期）";
                 }
                 else
                 {

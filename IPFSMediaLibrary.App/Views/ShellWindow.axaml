@@ -119,6 +119,13 @@
                     <PathIcon Data="{StaticResource IconCancel}" />
                 </Button>
 
+                <!-- 下载进行中显示取消按钮，与取消上传同列且互斥 -->
+                <Button Grid.Column="5" Classes="bar-icon"
+                        Command="{Binding Home.CancelDownloadCommand}" IsVisible="{Binding Home.IsDownloading}"
+                        ToolTip.Tip="取消下载" AutomationProperties.Name="取消下载">
+                    <PathIcon Data="{StaticResource IconCancel}" />
+                </Button>
+
                 <Button Grid.Column="6" Classes="bar-icon"
                         Command="{Binding Home.RefreshCommand}" IsVisible="{Binding IsHomePage}"
                         ToolTip.Tip="刷新列表" AutomationProperties.Name="刷新列表">

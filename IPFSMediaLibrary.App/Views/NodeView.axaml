@@ -303,7 +303,7 @@
                     </ItemsControl>
                     <TextBlock Text="{Binding IpnsMessage}" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
                     <TextBlock Classes="hint"
-                               Text="节点运行期间由 kubo daemon 自动续期（默认每 4 小时重发、记录有效期 24 小时）；「立即续期」只延长当前记录，不重新生成快照。" />
+                               Text="节点运行期间由 kubo daemon 自动续期（默认每 4 小时重发、记录有效期 48 小时）；「立即续期」只延长当前记录，不重新生成快照。" />
                 </StackPanel>
             </Border>
 

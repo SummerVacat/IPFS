@@ -67,14 +67,15 @@ public interface IStatusLogService : INotifyPropertyChanged
 /// </summary>
 public interface IDialogService
 {
-    /// <summary>选择文件夹，取消时返回 null</summary>
-    Task<string?> PickFolderAsync(string title);
+    /// <summary>选择文件夹，取消时返回 null；suggestedFolder 存在时作为起始位置</summary>
+    Task<string?> PickFolderAsync(string title, string? suggestedFolder = null);
 
     /// <summary>选择视频文件，取消时返回 null</summary>
     Task<string?> PickVideoFileAsync(string title);
 
-    /// <summary>选择指定类型的文件，取消时返回 null</summary>
-    Task<string?> PickFileAsync(string title, string filterName, IReadOnlyList<string> patterns);
+    /// <summary>选择指定类型的文件，取消时返回 null；suggestedFile 存在时定位到其所在目录</summary>
+    Task<string?> PickFileAsync(string title, string filterName, IReadOnlyList<string> patterns,
+        string? suggestedFile = null);
 
     /// <summary>多选指定类型的文件，取消时返回空集合</summary>
     Task<IReadOnlyList<string>> PickFilesAsync(string title, string filterName, IReadOnlyList<string> patterns);

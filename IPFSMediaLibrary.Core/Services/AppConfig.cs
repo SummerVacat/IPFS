@@ -132,6 +132,65 @@ public static class AppConfig
         }
     }
 
+    /// <summary>上次下载成功的目录配置值：空表示未记录</summary>
+    static string DownloadFolderName { get; set; } = string.Empty;
+
+    /// <summary>上次上传选择的目录配置值：空表示未记录</summary>
+    static string UploadFolderName { get; set; } = string.Empty;
+
+    /// <summary>下载目录绝对路径：空表示选择时沿用系统默认位置</summary>
+    public static string? DownloadFolder
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(DownloadFolderName)) return null;
+            try
+            {
+                return Path.GetFullPath(DownloadFolderName, AppContext.BaseDirectory);
+            }
+            catch (Exception)
+            {
+                //配置值非法时视为未记录，避免选择器报错
+                return null;
+            }
+        }
+    }
+
+    /// <summary>上传目录绝对路径：空表示选择时沿用系统默认位置</summary>
+    public static string? UploadFolder
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(UploadFolderName)) return null;
+            try
+            {
+                return Path.GetFullPath(UploadFolderName, AppContext.BaseDirectory);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>记录下载目录；值未变化时不写盘</summary>
+    public static void SaveDownloadFolder(string folder)
+    {
+        var value = folder?.Trim() ?? string.Empty;
+        if (string.Equals(value, DownloadFolderName, StringComparison.Ordinal)) return;
+        DownloadFolderName = value;
+        Persist();
+    }
+
+    /// <summary>记录上传目录；值未变化时不写盘</summary>
+    public static void SaveUploadFolder(string folder)
+    {
+        var value = folder?.Trim() ?? string.Empty;
+        if (string.Equals(value, UploadFolderName, StringComparison.Ordinal)) return;
+        UploadFolderName = value;
+        Persist();
+    }
+
     /// <summary>读取配置文件；文件不存在或内容损坏时保持默认值</summary>
     public static void Load()
     {
@@ -179,6 +238,8 @@ public static class AppConfig
                 ? data.AutoUpdateIntervalMinutes!.Value
                 : DefaultAutoUpdateIntervalMinutes;
             BackupFolderName = data.BackupFolder?.Trim() ?? string.Empty;
+            DownloadFolderName = data.DownloadFolder?.Trim() ?? string.Empty;
+            UploadFolderName = data.UploadFolder?.Trim() ?? string.Empty;
         }
         catch (Exception e)
         {
@@ -201,6 +262,8 @@ public static class AppConfig
         AutoUpdateEnabled = false;
         AutoUpdateIntervalMinutes = DefaultAutoUpdateIntervalMinutes;
         BackupFolderName = string.Empty;
+        DownloadFolderName = string.Empty;
+        UploadFolderName = string.Empty;
         //内置模式下有效地址来自仓库 config，重置设置页不应覆盖它
         if (!IsEndpointFromRepository) ResetEffectiveEndpointsToSettings();
 
@@ -326,7 +389,9 @@ public static class AppConfig
                 Subscriptions = Subscriptions.ToList(),
                 AutoUpdateEnabled = AutoUpdateEnabled,
                 AutoUpdateIntervalMinutes = AutoUpdateIntervalMinutes,
-                BackupFolder = string.IsNullOrWhiteSpace(BackupFolderName) ? null : BackupFolderName
+                BackupFolder = string.IsNullOrWhiteSpace(BackupFolderName) ? null : BackupFolderName,
+                DownloadFolder = string.IsNullOrWhiteSpace(DownloadFolderName) ? null : DownloadFolderName,
+                UploadFolder = string.IsNullOrWhiteSpace(UploadFolderName) ? null : UploadFolderName
             };
             File.WriteAllText(ConfigFilePath, JsonSerializer.Serialize(data, jsonOptions));
             return true;
@@ -425,4 +490,10 @@ public sealed class AppSettingsData
 
     /// <summary>备份位置；空表示使用程序目录下的 Backup</summary>
     public string? BackupFolder { get; set; }
+
+    /// <summary>上次下载成功的目录；空表示未记录</summary>
+    public string? DownloadFolder { get; set; }
+
+    /// <summary>上次上传选择的目录；空表示未记录</summary>
+    public string? UploadFolder { get; set; }
 }

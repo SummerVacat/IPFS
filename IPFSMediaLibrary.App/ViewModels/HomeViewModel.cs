@@ -34,6 +34,9 @@ public partial class HomeViewModel : PageViewModelBase
     /// <summary>当前上传的取消源，未上传时为 null</summary>
     CancellationTokenSource? uploadCts;
 
+    /// <summary>当前下载的取消源，未下载时为 null</summary>
+    CancellationTokenSource? downloadCts;
+
     /// <summary>远程数据源的递归固定根 CID，进入/刷新远程源时同步</summary>
     readonly HashSet<string> pinnedRoots = new(StringComparer.Ordinal);
 
@@ -67,6 +70,11 @@ public partial class HomeViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CancelUploadCommand))]
     private bool isUploading;
+
+    /// <summary>是否正在下载专辑（顶栏据此显示取消按钮）</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelDownloadCommand))]
+    private bool isDownloading;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ViewModeText))]
@@ -189,8 +197,10 @@ public partial class HomeViewModel : PageViewModelBase
             await libraries.GetInitializedAsync(library, Log.Progress);
         }
 
-        var path = await Dialogs.PickFolderAsync("选择专辑文件夹");
+        var path = await Dialogs.PickFolderAsync("选择专辑文件夹", AppConfig.UploadFolder);
         if (string.IsNullOrEmpty(path)) return;
+        //选完目录即记录，下次上传直接定位到这里
+        AppConfig.SaveUploadFolder(path);
         //IPFSService.UploadAsync 约定路径末尾不得有分隔符
         path = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
@@ -243,6 +253,15 @@ public partial class HomeViewModel : PageViewModelBase
         if (uploadCts == null) return;
         Log.SetStatus("正在取消上传…");
         uploadCts.Cancel();
+    }
+
+    /// <summary>取消正在进行的下载；未完成的目录与 tar 会被清理</summary>
+    [RelayCommand(CanExecute = nameof(CanCancelDownload))]
+    void CancelDownload()
+    {
+        if (downloadCts == null) return;
+        Log.SetStatus("正在取消下载…");
+        downloadCts.Cancel();
     }
 
     [RelayCommand(CanExecute = nameof(CanRefresh))]
@@ -330,6 +349,8 @@ public partial class HomeViewModel : PageViewModelBase
 
     bool CanCancelUpload() => IsUploading;
 
+    bool CanCancelDownload() => IsDownloading;
+
     protected override void OnBusyChanged(bool isBusy)
     {
         UploadCommand.NotifyCanExecuteChanged();
@@ -373,16 +394,25 @@ public partial class HomeViewModel : PageViewModelBase
     {
         if (IsBusy) return;//与上传、目录下载互斥
 
-        var path = await Dialogs.PickFolderAsync($"下载打包文件「{item.Name}」到…");
+        var path = await Dialogs.PickFolderAsync($"下载打包文件「{item.Name}」到…", AppConfig.DownloadFolder);
         if (string.IsNullOrEmpty(path)) return;
 
+        using var cts = new CancellationTokenSource();
+        downloadCts = cts;
+        IsDownloading = true;
         IsBusy = true;
         try
         {
             Log.SetStatus($"正在下载打包文件 {item.Name} …");
-            await IPFSHttpAPI.DownloadFolderAsync(item.Album, path);
+            await IPFSHttpAPI.DownloadFolderAsync(item.Album, path, Log.Progress, cts.Token);
+            AppConfig.SaveDownloadFolder(path);
             Log.Append($"专辑「{item.Name}」打包文件下载完成：{Path.Combine(path, item.Name + ".tar")}");
             Log.SetStatus("下载完成");
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            Log.Append("已取消下载打包文件。");
+            Log.SetStatus("下载已取消");
         }
         catch (Exception ex)
         {
@@ -392,6 +422,9 @@ public partial class HomeViewModel : PageViewModelBase
         }
         finally
         {
+            downloadCts = null;
+            IsDownloading = false;
+            OpenDownloadFolderCommand.NotifyCanExecuteChanged();
             IsBusy = false;
         }
     }
@@ -401,7 +434,7 @@ public partial class HomeViewModel : PageViewModelBase
     {
         if (IsBusy) return;//与上传、打包下载互斥
 
-        var path = await Dialogs.PickFolderAsync($"下载专辑「{item.Name}」到…");
+        var path = await Dialogs.PickFolderAsync($"下载专辑「{item.Name}」到…", AppConfig.DownloadFolder);
         if (string.IsNullOrEmpty(path)) return;
 
         var target = Path.Combine(path, item.Name);
@@ -410,13 +443,22 @@ public partial class HomeViewModel : PageViewModelBase
                 $"目标目录已存在：\n{target}\n\n继续将替换该目录的全部内容，是否继续？"))
             return;
 
+        using var cts = new CancellationTokenSource();
+        downloadCts = cts;
+        IsDownloading = true;
         IsBusy = true;
         try
         {
             Log.SetStatus($"正在下载专辑 {item.Name} …");
-            var root = await IPFSHttpAPI.DownloadFolderToDirectoryAsync(item.Album, path, Log.Progress);
+            var root = await IPFSHttpAPI.DownloadFolderToDirectoryAsync(item.Album, path, Log.Progress, cts.Token);
+            AppConfig.SaveDownloadFolder(path);
             Log.Append($"专辑「{item.Name}」已下载到：{root}");
             Log.SetStatus("下载完成");
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            Log.Append("已取消下载专辑。");
+            Log.SetStatus("下载已取消");
         }
         catch (Exception ex)
         {
@@ -426,6 +468,9 @@ public partial class HomeViewModel : PageViewModelBase
         }
         finally
         {
+            downloadCts = null;
+            IsDownloading = false;
+            OpenDownloadFolderCommand.NotifyCanExecuteChanged();
             IsBusy = false;
         }
     }
@@ -1025,6 +1070,29 @@ public partial class HomeViewModel : PageViewModelBase
             Log.Append($"打开目录失败：{ex.Message}");
         }
     }
+
+    /// <summary>在资源管理器中打开上次下载目录</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenDownloadFolder))]
+    void OpenDownloadFolder()
+    {
+        var path = AppConfig.DownloadFolder;
+        if (string.IsNullOrEmpty(path)) return;
+        try
+        {
+            Directory.CreateDirectory(path);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(ex, "打开下载目录失败");
+            Log.Append($"打开目录失败：{ex.Message}");
+        }
+    }
+
+    bool CanOpenDownloadFolder() => !string.IsNullOrWhiteSpace(AppConfig.DownloadFolder);
 
     /// <summary>切换某库的发布密钥，并询问是否立即发布（默认立即发布）</summary>
     public async Task ChangePublishKeyAsync(LocalLibrary library, string keyName)
