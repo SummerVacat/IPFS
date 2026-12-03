@@ -9,6 +9,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IPFSMediaLibrary.App", "IPF
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IPFSMediaLibrary.Node", "IPFSMediaLibrary.Node\IPFSMediaLibrary.Node.csproj", "{904A3196-D1C1-43E6-8AC3-DDEA285A0486}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "IPFSMediaLibrary.Updater", "IPFSMediaLibrary.Updater\IPFSMediaLibrary.Updater.csproj", "{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -55,6 +57,18 @@ Global
 		{904A3196-D1C1-43E6-8AC3-DDEA285A0486}.Release|x64.Build.0 = Release|Any CPU
 		{904A3196-D1C1-43E6-8AC3-DDEA285A0486}.Release|x86.ActiveCfg = Release|Any CPU
 		{904A3196-D1C1-43E6-8AC3-DDEA285A0486}.Release|x86.Build.0 = Release|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Debug|x64.Build.0 = Debug|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Debug|x86.Build.0 = Debug|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Release|x64.ActiveCfg = Release|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Release|x64.Build.0 = Release|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Release|x86.ActiveCfg = Release|Any CPU
+		{7CD4D933-DE0C-4FA9-8901-F29DD69B925B}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

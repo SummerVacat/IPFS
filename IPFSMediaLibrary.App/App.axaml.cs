@@ -113,6 +113,11 @@ public partial class App : Application
         RequestExit();
     }
 
+    /// <summary>
+    /// 应用更新：更新器已启动，主程序只退出，不再拉起自身（新版本由更新器启动）。
+    /// </summary>
+    public static void ExitForUpdate() => RequestExit();
+
     /// <summary>主窗口关闭后释放并结束进程；节点由 AppServices.Dispose 按配置停止</summary>
     public static void OnMainWindowClosed()
     {

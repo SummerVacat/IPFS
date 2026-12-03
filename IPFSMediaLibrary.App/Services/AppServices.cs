@@ -14,6 +14,7 @@ public sealed class AppServices : IDisposable
     readonly StatusLogService statusLog;
     readonly PageContext pageContext;
     readonly SubscriptionUpdateScheduler updateScheduler;
+    readonly UpdateScheduler appUpdateScheduler;
 
     public NavigationService Navigation { get; }
     public IPlaybackService Playback { get; }
@@ -22,6 +23,9 @@ public sealed class AppServices : IDisposable
     public RepositoryService Repository { get; }
     public SubscriptionService Subscriptions { get; }
     public IpfsNodeService Node { get; }
+
+    /// <summary>软件更新服务：检查、下载与更新计划都由它负责</summary>
+    public UpdateService Updates { get; }
     public BackupService Backup { get; }
     public NodeBackupService KeyBackup { get; }
     public HomeViewModel Home { get; }
@@ -44,6 +48,11 @@ public sealed class AppServices : IDisposable
         Subscriptions = new SubscriptionService(statusLog.Append, action => Dispatcher.UIThread.Post(action), Libraries, Repository);
         updateScheduler = new SubscriptionUpdateScheduler(Subscriptions, statusLog);
 
+        //软件更新：启动时恢复上次下载状态并清理已完成更新的残留，随后开始定时检查
+        Updates = new UpdateService();
+        Updates.Initialize();
+        appUpdateScheduler = new UpdateScheduler(Updates, Node, statusLog);
+
         //数据快照与密钥备份：快照只依赖 Data/Log，密钥备份依赖节点配置中的仓库路径
         Backup = new BackupService(AppContext.BaseDirectory, AppConfig.RootFolder, AppConfig.LogDirectory,
             () => AppConfig.BackupFolder);
@@ -65,7 +74,7 @@ public sealed class AppServices : IDisposable
     public DetailViewModel CreateDetail(Album album) => new(pageContext, album, Playback);
 
     /// <summary>创建设置页</summary>
-    public SettingsViewModel CreateSettings() => new(pageContext, Libraries, Subscriptions, updateScheduler, Node, Backup);
+    public SettingsViewModel CreateSettings() => new(pageContext, Libraries, Subscriptions, updateScheduler, Node, Backup, Updates);
 
     /// <summary>创建节点维护页</summary>
     public NodeViewModel CreateNode() => new(pageContext, Node, Libraries, Repository, Subscriptions, KeyBackup);
@@ -116,6 +125,7 @@ public sealed class AppServices : IDisposable
         //先停节点再释放其余服务，避免退出时连接已失效
         Node.Dispose();
         updateScheduler.Dispose();
+        appUpdateScheduler.Dispose();
         Playback.Dispose();
         AppLog.Message -= statusLog.Append;
         Libraries.IpnsPublished -= OnIpnsPublished;

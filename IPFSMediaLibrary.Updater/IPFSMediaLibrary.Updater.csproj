@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>IPFSMediaLibrary.Updater</RootNamespace>
+    <AssemblyName>IPFSMediaLibrary.Updater</AssemblyName>
+    <Version>0.1.0</Version>
+    <!-- 作为独立更新器随包分发，不引用主程序依赖，保持框架依赖的最小输出 -->
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- 构建主程序时顺便把更新器放到程序目录的 Updater 子目录，便于本地调试 -->
+    <OutputPath>..\IPFSMediaLibrary.App\bin\$(Configuration)\net8.0\Updater\</OutputPath>
+  </PropertyGroup>
+
+</Project>

@@ -242,9 +242,17 @@ public class IPFSHttpAPI
     /// <returns>下载的流</returns>
     public static async Task<Stream> DownloadAsync(Uri command, CancellationToken token = default)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, command);
+        using var request = new HttpRequestMessage(HttpMethod.Post, command);
         var response = await HttpApi.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+        {
+            //带上节点返回的错误正文，否则只有 500 无法区分“IPNS 未解析”与“路径不存在”
+            int code = (int)response.StatusCode;
+            string reason = response.ReasonPhrase ?? string.Empty;
+            string body = await response.Content.ReadAsStringAsync(token);
+            response.Dispose();
+            throw new HttpRequestException($"IPFS指令失败 {code} {reason}：{command}\r\n{body}");
+        }
         return await response.Content.ReadAsStreamAsync(token);
     }
     /// <summary>
@@ -281,6 +289,50 @@ public class IPFSHttpAPI
         if (received != lastReport) progress?.Report($"已下载 {FormatBytes(received)}");
         fileData.Size = fileData.CurrentSize ?? 0;
     }
+
+    /// <summary>
+    /// 读取单个 IPFS 路径的文本内容（cat），用于更新清单等小文件
+    /// </summary>
+    /// <param name="path">IPFS 路径，形如 /ipfs/&lt;cid&gt;/update-manifest.json</param>
+    /// <param name="token">取消令牌</param>
+    /// <returns>UTF-8 文本</returns>
+    public static async Task<string> CatTextAsync(string path, CancellationToken token = default)
+    {
+        using Stream stream = await DownloadAsync(BuildCommand("cat", path), token);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return await reader.ReadToEndAsync(token);
+    }
+
+    /// <summary>
+    /// 把单个 IPFS 路径下载到本地文件（cat），用于更新包等大文件
+    /// </summary>
+    /// <param name="path">IPFS 路径，形如 /ipfs/&lt;cid&gt;/package.zip</param>
+    /// <param name="filePath">本地目标文件（调用方负责 .tmp 与改名）</param>
+    /// <param name="progress">进度提示：每累计约 1 MB 上报一次</param>
+    /// <param name="token">取消令牌</param>
+    public static async Task DownloadPathToFileAsync(string path, string filePath,
+        IProgress<string>? progress = null, CancellationToken token = default)
+    {
+        using Stream stream = await DownloadAsync(BuildCommand("cat", path), token);
+
+        var directory = Path.GetDirectoryName(Path.GetFullPath(filePath));
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        byte[] buffer = new byte[81920]; int length;
+        long received = 0, lastReport = 0;
+        await using FileStream file = new(filePath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+        while ((length = await stream.ReadAsync(buffer, token)) != 0)
+        {
+            await file.WriteAsync(buffer.AsMemory(0, length), token);
+            received += length;
+            if (received - lastReport >= ProgressReportBytes)
+            {
+                lastReport = received;
+                progress?.Report($"已下载 {FormatBytes(received)}");
+            }
+        }
+        if (received != lastReport) progress?.Report($"已下载 {FormatBytes(received)}");
+    }
+
     /// <summary>
     /// 从IPFS下载文件夹到本地
     /// </summary>

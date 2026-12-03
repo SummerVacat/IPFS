@@ -50,6 +50,9 @@ public partial class SettingsViewModel : PageViewModelBase
     readonly IpfsNodeService node;
     readonly BackupService backup;
 
+    /// <summary>软件更新卡片的状态与命令</summary>
+    public UpdateViewModel Update { get; }
+
     /// <summary>构造期间不触发配置保存（避免把默认值写回文件）</summary>
     bool initializing;
 
@@ -202,13 +205,14 @@ public partial class SettingsViewModel : PageViewModelBase
 
     public SettingsViewModel(PageContext context, LibraryService libraries,
         SubscriptionService subscriptions, SubscriptionUpdateScheduler updateScheduler,
-        IpfsNodeService node, BackupService backup) : base(context)
+        IpfsNodeService node, BackupService backup, UpdateService updates) : base(context)
     {
         this.libraries = libraries;
         this.subscriptions = subscriptions;
         this.updateScheduler = updateScheduler;
         this.node = node;
         this.backup = backup;
+        Update = new UpdateViewModel(context, updates, node);
         startupRootFolder = AppConfig.RootFolder;
 
         initializing = true;
@@ -241,6 +245,7 @@ public partial class SettingsViewModel : PageViewModelBase
         libraries.LibrariesChanged -= OnLibrariesChanged;
         node.StateChanged -= OnNodeStateChanged;
         node.KeysChanged -= OnNodeKeysChanged;
+        Update.Dispose();
         base.Dispose();
     }
 

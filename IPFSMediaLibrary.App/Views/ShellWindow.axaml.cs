@@ -1,4 +1,4 @@
-using Avalonia.Controls;
+﻿using Avalonia.Controls;
 using Avalonia.Styling;
 using IPFSMediaLibrary.Services;
 using IPFSMediaLibrary.ViewModels;
@@ -13,13 +13,14 @@ public partial class ShellWindow : Window
 {
     readonly ShellViewModel shell;
     bool initialized;
-
+    /// <summary>在APP中被拉起，首次显示或被自启隐藏拉起时初始化一次，避免重复加载数据库，同时绑定ViewModel</summary> 
     public ShellWindow()
     {
         InitializeComponent();
 
         //先加载用户配置，后续服务都按配置中的地址与路径工作
         AppConfig.Load();
+        //需要向ShellViewModel里注入AppServices来管理所有服务和页面视图模型，且需要传入主窗口（ShellViewModel）
         shell = new ShellViewModel(new AppServices(this));
         //绑定
         DataContext = shell;
