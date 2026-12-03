@@ -53,6 +53,9 @@ public sealed class UpdateLatestState
 
     public string? DirectoryCid { get; set; }
 
+    /// <summary>当前固定在本地仓库的 Publish 专辑 CID</summary>
+    public string? PinnedCid { get; set; }
+
     public string? DownloadedAt { get; set; }
 }
 
@@ -131,6 +134,9 @@ public sealed class UpdateService
 
     /// <summary>更新包是否已下载到本地</summary>
     public bool IsDownloaded { get; private set; }
+
+    /// <summary>当前固定在本地仓库的 Publish 专辑 CID</summary>
+    string? pinnedCid;
 
     /// <summary>已下载更新包的完整路径</summary>
     public string? PackagePath { get; private set; }
@@ -488,6 +494,19 @@ public sealed class UpdateService
 
             PackagePath = zipPath;
             IsDownloaded = true;
+            //把整个 Publish 专辑固定在本地仓库：内容常驻，也能继续向网络提供；
+            //新专辑固定成功后再释放旧专辑，避免新旧都失去
+            progress?.Report("正在固定更新源到本地仓库…");
+            string? previousPin = pinnedCid;
+            if (await TryPinAlbumAsync(cid))
+            {
+                pinnedCid = cid;
+                if (!string.IsNullOrWhiteSpace(previousPin)
+                    && !string.Equals(previousPin, cid, StringComparison.Ordinal))
+                {
+                    await TryUnpinAlbumAsync(previousPin);
+                }
+            }
             WriteLatestState(manifest, cid);
             PrunePackages();
             progress?.Report($"新版本 {manifest.Version} 已下载完成。");
@@ -510,6 +529,39 @@ public sealed class UpdateService
         {
             IsDownloading = false;
             RaiseStateChanged();
+        }
+    }
+
+    /// <summary>把更新源专辑固定在本地仓库；失败只记录，不影响已完成的下载</summary>
+    async Task<bool> TryPinAlbumAsync(string cid)
+    {
+        try
+        {
+            await IPFSHttpAPI.PinAddAsync(cid);
+            return true;
+        }
+        catch (HttpRequestException e) when (e.Message.Contains("already pinned", StringComparison.OrdinalIgnoreCase))
+        {
+            //已固定过，按成功处理
+            return true;
+        }
+        catch (Exception e)
+        {
+            AppLog.Error(e, $"固定更新源专辑失败（CID {cid}）");
+            return false;
+        }
+    }
+
+    /// <summary>解除上一版更新源专辑的固定；旧内容只用于下载，失败不阻断更新</summary>
+    async Task TryUnpinAlbumAsync(string cid)
+    {
+        try
+        {
+            await IPFSHttpAPI.PinRemoveAsync(cid);
+        }
+        catch (Exception e)
+        {
+            AppLog.Error(e, $"解除旧更新源专辑固定失败（CID {cid}）");
         }
     }
 
@@ -540,6 +592,7 @@ public sealed class UpdateService
 
             Latest = state.Manifest;
             DirectoryCid = state.DirectoryCid;
+            pinnedCid = state.PinnedCid;
             PackagePath = PackageFilePath(state.Manifest);
             IsDownloaded = IsPackageReady(state.Manifest);
             if (!IsDownloaded) PackagePath = null;
@@ -559,6 +612,7 @@ public sealed class UpdateService
             {
                 Manifest = manifest,
                 DirectoryCid = cid,
+                PinnedCid = pinnedCid,
                 DownloadedAt = DateTimeOffset.Now.ToString("O")
             };
             File.WriteAllText(Path.Combine(UpdateFolder, "latest.json"),
