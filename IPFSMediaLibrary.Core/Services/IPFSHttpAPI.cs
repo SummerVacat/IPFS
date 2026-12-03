@@ -600,6 +600,14 @@ public class IPFSHttpAPI
     }
 
     /// <summary>
+    /// IPNS 名称从未发布过或记录已过期：kubo 在解析失败正文里给出的固定提示，
+    /// 属于首次发布的正常情况，不应作为错误上报。
+    /// </summary>
+    static bool IsIpnsNotPublished(Exception e)
+        => e.Message.Contains("could not resolve name", StringComparison.OrdinalIgnoreCase)
+           || e.Message.Contains("no link named", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// 把已经上传到节点的 CID 发布到 IPNS
     /// </summary>
     /// <param name="cid">已上传内容的 CID（数据库目录或单文件）</param>
@@ -622,10 +630,15 @@ public class IPFSHttpAPI
         {
             oldCid = ToBareCid(await ResolveIPNSAsync(ipnsItem.Id, localOnly: true, token));
         }
+        catch (HttpRequestException e) when (IsIpnsNotPublished(e))
+        {
+            //首次发布（或记录已过期）：没有旧版本可释放，属于正常情况，不记为错误
+            progress?.Report($"首次发布[{ipnsName}]：没有历史版本，跳过旧数据清理。");
+        }
         catch (HttpRequestException e)
         {
-            AppLog.Error(e, "解析旧版本失败");
-            //解析失败：没有旧记录可释放
+            //真正的读取失败：不影响本次发布，但保留日志便于排查
+            AppLog.Error(e, "读取 IPNS 历史版本失败（继续发布）");
         }
 
         string publishedResult = await DoCommandAsync(BuildCommand("name/publish", cid, $"key={ipnsName}", $"lifetime={lifetime}"), token);
