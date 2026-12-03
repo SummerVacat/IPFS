@@ -957,6 +957,14 @@ public partial class NodeViewModel : PageViewModelBase
             return;
         }
 
+        //运行中的节点占用仓库，kubo 会拒绝在线修改容量并返回长串原始错误，先提示停止节点
+        if (node.State is IpfsNodeState.Starting or IpfsNodeState.RunningManaged
+            or IpfsNodeState.RunningExternal or IpfsNodeState.Stopping)
+        {
+            CapacityMessage = "节点正在运行，请先停止节点后再修改仓库容量。";
+            return;
+        }
+
         var watermark = int.TryParse(GcWatermarkInput, out var parsed) ? parsed : (int?)null;
         IsBusy = true;
         try
@@ -968,14 +976,8 @@ public partial class NodeViewModel : PageViewModelBase
                 return;
             }
 
-            CapacityMessage = "容量已保存。";
+            CapacityMessage = "容量已保存，下次启动节点后生效。";
             await RefreshCapacityAsync();
-
-            if (node.State == IpfsNodeState.RunningManaged &&
-                await Dialogs.ConfirmAsync("容量设置", "容量设置需重启节点生效，是否立即重启？"))
-            {
-                NodeMessage = await node.RestartAsync() ?? "节点已重启。";
-            }
         }
         finally
         {

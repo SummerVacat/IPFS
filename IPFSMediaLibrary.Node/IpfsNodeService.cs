@@ -1165,7 +1165,7 @@ public sealed partial class IpfsNodeService : INodeStatus, IDisposable
         }
     }
 
-    /// <summary>保存容量上限与 GC 水位；节点运行时走 API，停止时直接改 config</summary>
+    /// <summary>保存容量上限与 GC 水位；仅节点停止时允许修改，运行时直接返回提示</summary>
     public async Task<string?> SetCapacityAsync(string limit, int? gcWatermark, CancellationToken token = default)
     {
         if (!TryNormalizeSize(limit, out var normalized))
@@ -1173,18 +1173,13 @@ public sealed partial class IpfsNodeService : INodeStatus, IDisposable
         if (gcWatermark is < 0 or > 99)
             return "GC 水位需在 0 到 99 之间。";
 
+        //运行中的节点占用仓库，在线写配置会被 kubo 拒绝并返回原始错误，这里统一要求先停止节点
+        if (State is IpfsNodeState.Starting or IpfsNodeState.RunningManaged
+            or IpfsNodeState.RunningExternal or IpfsNodeState.Stopping)
+            return "节点正在运行，请先停止节点后再修改仓库容量。";
+
         try
         {
-            //只有本程序启动且已就绪的节点才通过 API 写配置；其余情况改仓库 config
-            if (State == IpfsNodeState.RunningManaged && await IsApiReachableAsync(token))
-            {
-                await IPFSHttpAPI.SetConfigAsync("Datastore.StorageMax", normalized, token);
-                if (gcWatermark is int watermark)
-                    await IPFSHttpAPI.SetConfigAsync("Datastore.StorageGCWatermark",
-                        watermark.ToString(CultureInfo.InvariantCulture), token);
-                return null;
-            }
-
             var path = GetRepositoryConfigPath();
             if (!File.Exists(path)) return "仓库 config 不存在，无法保存容量。";
 

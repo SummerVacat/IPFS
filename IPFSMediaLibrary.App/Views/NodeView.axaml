@@ -208,11 +208,11 @@
                     </Grid>
                     <StackPanel Orientation="Horizontal" Spacing="12">
                         <Button Content="保存" Classes="primary" Command="{Binding SaveCapacityCommand}" />
-                        <TextBlock Text="{Binding CapacityMessage}" FontSize="12" Opacity="0.75"
-                                   VerticalAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
+                    <TextBlock Text="{Binding CapacityMessage}" FontSize="12" Opacity="0.75"
+                               TextWrapping="Wrap" />
                     <TextBlock Classes="hint"
-                               Text="支持 KB/MB/GB/TB 或纯字节数；保存后需重启节点生效。已固定内容不会被自动删除。外部节点运行时只读。" />
+                               Text="支持 KB/MB/GB/TB 或纯字节数；需先停止节点再保存，下次启动节点后生效。已固定内容不会被自动删除。外部节点运行时只读。" />
                 </StackPanel>
             </Border>
 

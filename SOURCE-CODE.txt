@@ -1,9 +1,9 @@
 对应源码获取说明
 
-本程序「IPFS 媒体库」（IPFSMediaLibrary，版本 0.5.3）以 GNU General Public License
+本程序「IPFS 媒体库」（IPFSMediaLibrary，版本 0.5.4）以 GNU General Public License
 v3.0 或更高版本（GPL-3.0-or-later）发布。
 
-对应源码（Corresponding Source）以 IPFSMediaLibrary-0.5.3-src.zip 的形式，与本程序的
+对应源码（Corresponding Source）以 IPFSMediaLibrary-0.5.4-src.zip 的形式，与本程序的
 发布文件一同提供，位于同一发布目录下。
 
 源码包内容包括：
