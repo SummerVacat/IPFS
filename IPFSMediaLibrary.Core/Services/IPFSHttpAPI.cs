@@ -1110,6 +1110,18 @@ public class FileData : INotifyPropertyChanged
         get { if (Size != 0) return $"{CurrentSize * 100 / Size}%"; else return $"Size={Size}"; }
     }
 
+    /// <summary>文件大小的可读文本（仅用于界面显示，不参与序列化）</summary>
+    [JsonIgnore]
+    public string SizeText => Size <= 0
+        ? "—"
+        : Size >= 1024L * 1024 * 1024
+            ? $"{Size / 1024.0 / 1024.0 / 1024.0:F1} GB"
+            : Size >= 1024 * 1024
+                ? $"{Size / 1024.0 / 1024.0:F1} MB"
+                : Size >= 1024
+                    ? $"{Size / 1024.0:F1} KB"
+                    : $"{Size} B";
+
     /// <summary>
     /// 从IPFS加载时使用
     /// </summary>

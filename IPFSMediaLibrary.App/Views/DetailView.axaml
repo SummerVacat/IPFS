@@ -157,8 +157,9 @@
                          DoubleTapped="OnFileDoubleTapped">
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="local:FileData">
-                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}">
-                                <TextBlock.ContextMenu>
+                            <!-- 名称占满剩余宽度，大小右对齐，便于判断文件体积 -->
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <Grid.ContextMenu>
                                     <ContextMenu>
                                         <MenuItem Header="下载文件"
                                                   Command="{Binding $parent[ListBox].((vm:DetailViewModel)DataContext).DownloadFileCommand}"
@@ -167,8 +168,12 @@
                                                   Command="{Binding $parent[ListBox].((vm:DetailViewModel)DataContext).CopyFileCidCommand}"
                                                   CommandParameter="{Binding}" />
                                     </ContextMenu>
-                                </TextBlock.ContextMenu>
-                            </TextBlock>
+                                </Grid.ContextMenu>
+                                <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding Name}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="12" Opacity="0.7"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
