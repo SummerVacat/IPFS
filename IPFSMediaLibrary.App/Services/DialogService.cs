@@ -333,7 +333,7 @@ public sealed class DialogService(TopLevel owner) : IDialogService
     public async Task ShowRewardCodeAsync()
     {
         //图片资源在对话框存续期间必须保持有效，关闭后再释放
-        using var bitmap = new Bitmap(AssetLoader.Open(new Uri("avares://IPFSMediaLibrary/Assets/WeChatReward.png")));
+        using var bitmap = new Bitmap(AssetLoader.Open(new Uri("avares://IPFSMediaLibrary/Assets/WeChatReward-QR.png")));
 
         var image = new Image
         {
