@@ -87,6 +87,9 @@ public static class AppConfig
     /// <summary>是否使用深色主题（界面偏好，随配置文件一起保存）</summary>
     public static bool IsDarkMode { get; private set; }
 
+    /// <summary>播放结束后是否自动播放下一个音视频（界面偏好，默认开启）</summary>
+    public static bool ContinuousPlayback { get; private set; } = true;
+
     /// <summary>老配置中的数据仓库名称：仅用于迁移时命名首个本地库</summary>
     public static string LegacyRepositoryName { get; private set; } = DefaultRepositoryName;
 
@@ -196,6 +199,14 @@ public static class AppConfig
         Persist();
     }
 
+    /// <summary>记录连播偏好；值未变化时不写盘</summary>
+    public static void SaveContinuousPlayback(bool enabled)
+    {
+        if (ContinuousPlayback == enabled) return;
+        ContinuousPlayback = enabled;
+        Persist();
+    }
+
     /// <summary>读取配置文件；文件不存在或内容损坏时保持默认值</summary>
     public static void Load()
     {
@@ -216,6 +227,7 @@ public static class AppConfig
                 ? DefaultDatabaseFileName
                 : data.DatabaseFileName!;
             IsDarkMode = data.IsDarkMode ?? false;
+            ContinuousPlayback = data.ContinuousPlayback ?? true;
             LegacyRepositoryName = string.IsNullOrWhiteSpace(data.RepositoryName)
                 ? DefaultRepositoryName
                 : data.RepositoryName!.Trim();
@@ -269,6 +281,7 @@ public static class AppConfig
         BackupFolderName = string.Empty;
         DownloadFolderName = string.Empty;
         UploadFolderName = string.Empty;
+        ContinuousPlayback = true;
         //内置模式下有效地址来自仓库 config，重置设置页不应覆盖它
         if (!IsEndpointFromRepository) ResetEffectiveEndpointsToSettings();
 
@@ -396,7 +409,8 @@ public static class AppConfig
                 AutoUpdateIntervalMinutes = AutoUpdateIntervalMinutes,
                 BackupFolder = string.IsNullOrWhiteSpace(BackupFolderName) ? null : BackupFolderName,
                 DownloadFolder = string.IsNullOrWhiteSpace(DownloadFolderName) ? null : DownloadFolderName,
-                UploadFolder = string.IsNullOrWhiteSpace(UploadFolderName) ? null : UploadFolderName
+                UploadFolder = string.IsNullOrWhiteSpace(UploadFolderName) ? null : UploadFolderName,
+                ContinuousPlayback = ContinuousPlayback
             };
             File.WriteAllText(ConfigFilePath, JsonSerializer.Serialize(data, jsonOptions));
             return true;
@@ -501,4 +515,7 @@ public sealed class AppSettingsData
 
     /// <summary>上次上传选择的目录；空表示未记录</summary>
     public string? UploadFolder { get; set; }
+
+    /// <summary>连播偏好；空（老配置）表示默认开启</summary>
+    public bool? ContinuousPlayback { get; set; }
 }

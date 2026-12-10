@@ -104,6 +104,13 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
     [ObservableProperty]
     private bool isMuted;
 
+    /// <summary>播放结束后是否自动播放下一个音视频；全局偏好，默认开启</summary>
+    [ObservableProperty]
+    private bool isContinuousPlayback = AppConfig.ContinuousPlayback;
+
+    /// <summary>当前正在播放的列表文件；通过“打开本地视频”播放时为 null，播完不连播</summary>
+    FileData? playingFile;
+
     /// <summary>影院模式：隐藏专辑信息与文件列表，让播放器占满页面</summary>
     [ObservableProperty]
     private bool isExtended;
@@ -189,6 +196,7 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
     {
         if (SelectedFile is not FileData file) return;
         hasMedia = true;
+        playingFile = file;
         //加载可能持续数秒，先给出提示，避免点了没反应
         PreviewKind = IsAudioFile(file) ? FilePreviewKind.Audio : FilePreviewKind.Video;
         PreviewHint = $"正在加载 {file.Name} …";
@@ -212,6 +220,7 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
     void Stop()
     {
         hasMedia = false;
+        playingFile = null;
         Playback.Stop();
         Position = 0;
     }
@@ -228,6 +237,8 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
 
     partial void OnIsMutedChanged(bool value) => Playback.Mute = value;
 
+    partial void OnIsContinuousPlaybackChanged(bool value) => AppConfig.SaveContinuousPlayback(value);
+
     [RelayCommand]
     async Task OpenLocalAsync()
     {
@@ -237,6 +248,8 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
         {
             //本地视频也切换到视频模式，否则 VideoView 不可见、画面无处显示
             hasMedia = true;
+            //本地文件不属于列表，播完不参与连播
+            playingFile = null;
             PreviewKind = FilePreviewKind.Video;
             PreviewHint = $"正在加载 {Path.GetFileName(path)} …";
             Playback.Play(path, s => Dispatcher.UIThread.Post(() => Log.SetStatus(s)));
@@ -340,6 +353,7 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
     public void StopPlayback()
     {
         hasMedia = false;
+        playingFile = null;
         Playback.Stop();
     }
 
@@ -365,12 +379,35 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
         Log.SetStatus("播放失败");
     });
 
-    /// <summary>播完后 libvlc 停在 Ended 状态，清掉已装载标记，下次按播放键重新加载选中视频</summary>
+    /// <summary>播完后 libvlc 停在 Ended 状态；开启连播时自动切到下一个可播放文件</summary>
     void OnPlaybackEnded(object? sender, EventArgs e)
     {
+        //播放器是共享的，离开页面的旧实例也可能收到事件；只处理本页正在播放的媒体
+        if (!hasMedia) return;
         hasMedia = false;
         IsPlaying = false;
         Position = 0;
+        if (!IsContinuousPlayback) return;
+        var next = NextPlayableFile();
+        if (next != null)
+        {
+            SelectedFile = next;
+            //切换选中只会刷新预览，不会自动开播，这里显式开始播放
+            PlaySelectedCommand.Execute(null);
+            return;
+        }
+        playingFile = null;
+    }
+
+    /// <summary>从正在播放的列表文件向后找第一个可播放文件；到末尾返回 null，不循环</summary>
+    FileData? NextPlayableFile()
+    {
+        if (playingFile == null) return null;
+        int index = Files.IndexOf(playingFile);
+        if (index < 0) return null;
+        for (int i = index + 1; i < Files.Count; i++)
+            if (IsPlayableFile(Files[i])) return Files[i];
+        return null;
     }
 
     async Task LoadAlbumInfoAsync(CancellationToken token)

@@ -48,22 +48,34 @@ public sealed partial class NavigationService : ObservableObject, INavigationSer
     }
     /// <summary>
     /// 导航回根页面，清空返回栈。若当前已在根页面，则清空返回栈并保持在根页面。
+    /// 返回栈中的页面已不可达，需一并释放，否则页面会继续订阅共享服务事件。
     /// </summary>
-    /// <param name="page">根页面</param>
     public void NavigateRoot(ObservableObject page)
     {
         if (ReferenceEquals(CurrentPage, page))
         {
+            DisposeHistory(page);
             history.Clear();
             CanGoBack = false;
             return;
         }
 
         var old = CurrentPage;
+        DisposeHistory(page);
         history.Clear();
         CurrentPage = page;
         CanGoBack = false;
         DisposePage(old);
+    }
+
+    /// <summary>释放返回栈中的页面；目标是根页面自身时保留，避免把即将显示的页面释放掉</summary>
+    void DisposeHistory(ObservableObject keep)
+    {
+        while (history.Count > 0)
+        {
+            var page = history.Pop();
+            if (!ReferenceEquals(page, keep)) DisposePage(page);
+        }
     }
     /// <summary>
     /// 导航回上一页，并释放被弹出的页面
