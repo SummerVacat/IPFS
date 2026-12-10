@@ -106,6 +106,7 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
 
     /// <summary>播放结束后是否自动播放下一个音视频；全局偏好，默认开启</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PlayModeHint))]
     private bool isContinuousPlayback = AppConfig.ContinuousPlayback;
 
     /// <summary>当前正在播放的列表文件；通过“打开本地视频”播放时为 null，播完不连播</summary>
@@ -238,6 +239,15 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
     partial void OnIsMutedChanged(bool value) => Playback.Mute = value;
 
     partial void OnIsContinuousPlaybackChanged(bool value) => AppConfig.SaveContinuousPlayback(value);
+
+    /// <summary>播放模式提示：说明当前模式与点击后的效果</summary>
+    public string PlayModeHint => IsContinuousPlayback
+        ? "顺序播放：播完自动播放下一个（点击切换为单文件）"
+        : "单文件播放：播完停止（点击切换为顺序播放）";
+
+    /// <summary>切换播放模式：顺序播放与单文件播放</summary>
+    [RelayCommand]
+    void TogglePlayMode() => IsContinuousPlayback = !IsContinuousPlayback;
 
     [RelayCommand]
     async Task OpenLocalAsync()

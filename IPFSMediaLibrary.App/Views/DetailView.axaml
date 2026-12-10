@@ -6,6 +6,13 @@
              x:Class="IPFSMediaLibrary.Views.DetailView"
              x:DataType="vm:DetailViewModel">
 
+    <UserControl.Resources>
+        <!-- 顺序播放：列表 + 播放三角 -->
+        <StreamGeometry x:Key="IconPlaylist">M3 6h10v2H3zM3 11h10v2H3zM3 16h6v2H3zM16 8v8l5-4z</StreamGeometry>
+        <!-- 单文件播放：单条轨道 + 播放三角 -->
+        <StreamGeometry x:Key="IconPlaySingle">M5 6h2v12H5zM9 6l10 6-10 6z</StreamGeometry>
+    </UserControl.Resources>
+
     <UserControl.Styles>
         <!-- 播放器控制条按钮：尺寸压到最小 -->
         <Style Selector="Button.player">
@@ -127,19 +134,29 @@
             <!-- 文件列表：影院模式下隐藏========================================================= -->
             <DockPanel Grid.Column="0" IsVisible="{Binding !IsExtended}">
                 <!-- 顶部按钮 -->
-                <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto">
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto,Auto">
                     <TextBlock Text="文件列表" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Classes="tool" Margin="5,0,0,0"
+                    <Button Grid.Column="1" Classes="tool" Margin="0,0,0,0"
+                            Command="{Binding TogglePlayModeCommand}"
+                            ToolTip.Tip="{Binding PlayModeHint}" AutomationProperties.Name="切换播放模式">
+                        <Panel>
+                            <PathIcon Data="{DynamicResource IconPlaylist}"
+                                      IsVisible="{Binding IsContinuousPlayback}" />
+                            <PathIcon Data="{DynamicResource IconPlaySingle}"
+                                      IsVisible="{Binding !IsContinuousPlayback}" />
+                        </Panel>
+                    </Button>
+                    <Button Grid.Column="2" Classes="tool" Margin="0,0,0,0"
 							Command="{Binding PlaySelectedCommand}"
                             ToolTip.Tip="播放选中文件" AutomationProperties.Name="播放选中文件">
                         <PathIcon Data="{DynamicResource IconPlay}" />
                     </Button>
-                    <Button Grid.Column="2" Classes="tool" Margin="5,0,0,0"
+                    <Button Grid.Column="3" Classes="tool" Margin="0,0,0,0"
                             Command="{Binding DownloadFileCommand}" CommandParameter="{Binding SelectedFile}"
                             ToolTip.Tip="下载选中文件" AutomationProperties.Name="下载选中文件">
                         <PathIcon Data="{DynamicResource IconDownload}" />
                     </Button>
-                    <Button Grid.Column="3" Classes="tool" Margin="5,0,0,0"
+                    <Button Grid.Column="4" Classes="tool" Margin="0,0,0,0"
                             Command="{Binding RefreshFilesCommand}"
                             ToolTip.Tip="从 IPFS 刷新" AutomationProperties.Name="从 IPFS 刷新">
                         <PathIcon Data="{DynamicResource IconRefresh}" />
@@ -279,11 +296,6 @@
                                 <Slider Grid.Column="4" Classes="compact" Width="100" 
                                         Minimum="0" Maximum="100" Height="25" Margin="5,0,0,15"
                                         Value="{Binding Volume, Mode=TwoWay}" />
-                                <CheckBox Grid.Column="5" Content="连续播放" FontSize="11"
-                                          Margin="12,0,0,0" VerticalAlignment="Center"
-                                          Foreground="{DynamicResource MediaOverlaySecondaryBrush}"
-                                          IsChecked="{Binding IsContinuousPlayback}"
-                                          ToolTip.Tip="播放结束后自动播放下一个音视频文件" />
                                 <Button Grid.Column="6" Classes="player"
                                         Command="{Binding ToggleExtendedCommand}"
                                         AutomationProperties.Name="影院模式">
