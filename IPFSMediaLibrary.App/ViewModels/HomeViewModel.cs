@@ -650,6 +650,21 @@ public partial class HomeViewModel : PageViewModelBase
 
             var sub = source.Subscription!;
             Log.SetStatus($"切换数据源：{sub.Name}");
+
+            //待解析或解析失败的订阅：说明状态，避免误以为没有执行
+            if (sub.Status == IpnsSubscription.StatusResolving)
+            {
+                Log.Append($"订阅「{sub.Name}」正在解析，请稍候…");
+                RevertToLocal();
+                return;
+            }
+            if (sub.Status == IpnsSubscription.StatusResolveFailed)
+            {
+                Log.Append($"订阅「{sub.Name}」尚未解析成功，请在设置页点“更新”重试。");
+                RevertToLocal();
+                return;
+            }
+
             var currentPath = sub.GetCurrentPath(subscriptions.RootDirectory);
             if (!File.Exists(currentPath))
             {

@@ -1,5 +1,6 @@
 ﻿using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
@@ -230,6 +231,9 @@ public partial class SettingsViewModel : PageViewModelBase
 
         //订阅集合变化时刷新"更新全部订阅"的可用性
         Subscriptions.CollectionChanged += OnSubscriptionsCollectionChanged;
+        subscriptions.SubscribeFinished += OnSubscribeFinished;
+        foreach (var sub in Subscriptions)
+            sub.PropertyChanged += OnSubscriptionPropertyChanged;
         Libraries.CollectionChanged += OnLibrariesCollectionChanged;
         libraries.LibrariesChanged += OnLibrariesChanged;
         node.StateChanged += OnNodeStateChanged;
@@ -240,6 +244,9 @@ public partial class SettingsViewModel : PageViewModelBase
     public override void Dispose()
     {
         if (disposed) return;
+        foreach (var sub in Subscriptions)
+            sub.PropertyChanged -= OnSubscriptionPropertyChanged;
+        subscriptions.SubscribeFinished -= OnSubscribeFinished;
         Subscriptions.CollectionChanged -= OnSubscriptionsCollectionChanged;
         Libraries.CollectionChanged -= OnLibrariesCollectionChanged;
         libraries.LibrariesChanged -= OnLibrariesChanged;
@@ -249,8 +256,36 @@ public partial class SettingsViewModel : PageViewModelBase
         base.Dispose();
     }
 
-    void OnSubscriptionsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+    void OnSubscriptionsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
         UpdateAllSubscriptionsCommand.NotifyCanExecuteChanged();
+
+        //订阅增删时同步挂/摘状态监听，用于把后台结果写回底部提示
+        if (e.OldItems != null)
+            foreach (IpnsSubscription sub in e.OldItems)
+                sub.PropertyChanged -= OnSubscriptionPropertyChanged;
+        if (e.NewItems != null)
+            foreach (IpnsSubscription sub in e.NewItems)
+                sub.PropertyChanged += OnSubscriptionPropertyChanged;
+    }
+
+    /// <summary>订阅请求结束后回写底部提示：重复订阅等拒绝原因也能显示出来</summary>
+    void OnSubscribeFinished(object? sender, SubscriptionNotice notice) =>
+        Dispatcher.UIThread.Post(() => SubscriptionMessage = notice.Message);
+
+    /// <summary>订阅状态变化时更新底部提示，避免一直停留在“正在解析”</summary>
+    void OnSubscriptionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(IpnsSubscription.Status)) return;
+        if (sender is not IpnsSubscription sub) return;
+        SubscriptionMessage = sub.Status switch
+        {
+            IpnsSubscription.StatusSuccess => $"订阅成功：{sub.Name}",
+            IpnsSubscription.StatusResolveFailed => $"解析失败：{sub.LastMessage ?? "原因见运行日志"}",
+            IpnsSubscription.StatusFailed => $"更新失败：{sub.LastMessage ?? "原因见运行日志"}",
+            _ => SubscriptionMessage
+        };
+    }
 
     void OnLibrariesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         OnPropertyChanged(nameof(CanDeleteLibrary));
@@ -532,7 +567,7 @@ public partial class SettingsViewModel : PageViewModelBase
 
         NewSubscriptionIpns = string.Empty;
         NewSubscriptionAlias = string.Empty;
-        SubscriptionMessage = "已加入订阅队列。";
+        SubscriptionMessage = "已加入列表，正在解析…";
         Log.Append(SubscriptionMessage);
     }
 
@@ -649,7 +684,8 @@ public partial class SettingsViewModel : PageViewModelBase
     /// <summary>别名输入框失焦时保存：清空表示跟随数据仓库名称</summary>
     public void CommitAlias(IpnsSubscription sub)
     {
-        sub.RefreshName();
+        //别名变化可能让自动名与其他订阅重复，统一重算显示名
+        subscriptions.RefreshNames();
         subscriptions.Persist();
         SubscriptionMessage = $"订阅显示名已更新为[{sub.Name}]。";
     }

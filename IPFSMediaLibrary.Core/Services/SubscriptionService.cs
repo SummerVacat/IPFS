@@ -18,6 +18,9 @@ public sealed class SubscriptionService : IDisposable
     /// <summary>当前代码支持的 manifest schema 版本</summary>
     public const int SupportedSchema = DatabaseManifest.CurrentSchema;
 
+    /// <summary>首次解析时读取清单的最长等待（秒）：不可达的 CID 尽快给出反馈</summary>
+    const int FirstVersionTimeoutSeconds = 60;
+
     /// <summary>CIDv0（Qm 开头的 base58）</summary>
     static readonly Regex CidV0Pattern = new("^Qm[1-9A-HJ-NP-Za-km-z]{44}$", RegexOptions.Compiled);
 
@@ -60,6 +63,9 @@ public sealed class SubscriptionService : IDisposable
     /// <summary>回滚完成后触发</summary>
     public event EventHandler<IpnsSubscription>? Restored;
 
+    /// <summary>一次订阅请求处理完成（成功或被拒绝）后触发，供界面回写结果</summary>
+    public event EventHandler<SubscriptionNotice>? SubscribeFinished;
+
     /// <summary>订阅数据根目录</summary>
     public string RootDirectory => rootDirectory;
 
@@ -75,7 +81,14 @@ public sealed class SubscriptionService : IDisposable
         this.repository = repository;
         rootDirectory = AppConfig.SubscriptionsDirectory;
         foreach (var sub in AppConfig.Subscriptions)
+        {
+            //上次进程退出时仍在解析的订阅恢复为“解析失败”，由用户或节点就绪后重试
+            if (sub.Status == IpnsSubscription.StatusResolving)
+                sub.Status = IpnsSubscription.StatusResolveFailed;
             Subscriptions.Add(sub);
+        }
+        //旧配置可能都叫“未命名订阅”，按新规则重算显示名并区分同名项
+        RefreshNames();
     }
 
     #endregion
@@ -97,7 +110,7 @@ public sealed class SubscriptionService : IDisposable
             while (await queue.Reader.WaitToReadAsync(cts.Token))
             {
                 while (queue.Reader.TryRead(out var request))
-                    await SubscribeAsync(request.Input, request.Alias);
+                    await SubscribeAsync(request.Input, request.Alias, new RelayProgress(log));
             }
         }
         catch (OperationCanceledException)
@@ -111,10 +124,19 @@ public sealed class SubscriptionService : IDisposable
     #region 添加/更新/回滚
 
     /// <summary>
-    /// 添加订阅：IPNS 先解析再下载；CID 直接按快照校验并下载。
-    /// 快照要求远端是含 manifest.json 的目录，避免把普通文件或其他数据误当成订阅库。
+    /// 添加订阅：先记录用户输入并立即持久化，再解析与下载首个版本。
+    /// 节点离线等导致解析失败时保留记录，状态显示“解析失败”，可点“更新”重试。
+    /// 只有空输入、CID 格式错误这类重试无意义的情况才直接拒绝、不建记录。
     /// </summary>
     public async Task<(bool Ok, string Message)> SubscribeAsync(string input, string? alias, IProgress<string>? progress = null)
+    {
+        var result = await SubscribeCoreAsync(input, alias, progress);
+        //无论成功还是被拒绝都通知界面，避免底部提示一直停在“正在解析”
+        SubscribeFinished?.Invoke(this, new SubscriptionNotice(result.Ok, result.Message));
+        return result;
+    }
+
+    async Task<(bool Ok, string Message)> SubscribeCoreAsync(string input, string? alias, IProgress<string>? progress = null)
     {
         await sync.WaitAsync();
         try
@@ -129,54 +151,24 @@ public sealed class SubscriptionService : IDisposable
                     s.Kind == kind && string.Equals(s.IpnsId, id, StringComparison.OrdinalIgnoreCase)))
                 return Reject(kind == SubscriptionKind.Cid ? "该 CID 已订阅。" : "该 IPNS 已订阅。");
 
-            var cid = id;
-            if (kind == SubscriptionKind.Ipns)
-            {
-                cid = await ResolveAsync(id);
-                if (string.IsNullOrWhiteSpace(cid))
-                    return Reject("IPNS 无法解析，请检查名称或节点状态。");
-            }
-
-            progress?.Report($"正在读取[{id}]的 manifest…");
-            var probe = await FetchManifestAsync(cid, strict: kind == SubscriptionKind.Cid);
-            if (probe.Error != null)
-                return Reject(probe.Error);
-            if (kind == SubscriptionKind.Cid && probe.Manifest == null)
-                return Reject("该 CID 不是有效的快照库（缺少 manifest.json）。");
-            if (probe.Manifest != null && probe.Manifest.Schema != SupportedSchema)
-                return Reject($"远端数据版本 {probe.Manifest.Schema} 不受支持（当前支持 {SupportedSchema}）。");
-
             var sub = new IpnsSubscription
             {
                 Kind = kind,
                 IpnsId = id,
                 Alias = string.IsNullOrWhiteSpace(alias) ? null : alias.Trim(),
-                RepositoryName = probe.Manifest?.Name,
-                Schema = probe.Manifest?.Schema ?? SupportedSchema,
-                PreviousCid = null
+                Status = IpnsSubscription.StatusResolving
             };
-            sub.RefreshName();
 
-            var message = await DownloadVersionAsync(sub, cid, probe.Manifest, probe.IsFolder, progress);
-            if (message != null)
-            {
-                CleanupEmptyDirectory(sub);
-                return Reject(message);
-            }
-
-            sub.LastCid = cid;
-            sub.Status = IpnsSubscription.StatusSuccess;
-            sub.LastCheckedAt = NowText();
-
-            //后台队列执行时，集合变更与首页重载都要回到 UI 线程
+            //先入列并落盘：即使随后解析失败，记录也不会丢，节点恢复后可再更新
             await DispatchAsync(() =>
             {
                 Subscriptions.Add(sub);
+                RefreshNames();
                 Persist();
-                Updated?.Invoke(this, sub);
             });
-            log($"已订阅[{sub.Name}]。");
-            return (true, $"已订阅[{sub.Name}]。");
+            log($"已添加订阅[{sub.Name}]，正在解析…");
+
+            return await LoadFirstVersionAsync(sub, progress, dispatched: true);
         }
         catch (Exception e)
         {
@@ -194,7 +186,8 @@ public sealed class SubscriptionService : IDisposable
         IpnsSubscription sub,
         IProgress<string>? progress = null)
     {
-        if (sub.IsSnapshot)
+        //已下载到版本的快照不跟随更新；尚未下载首版的快照需要允许重试
+        if (sub.IsSnapshot && !string.IsNullOrWhiteSpace(sub.LastCid))
         {
             log($"[{sub.Name}]是快照订阅，不会自动更新。");
             return (false, "快照订阅不跟随更新，如需新版本请重新订阅新的 CID。");
@@ -203,6 +196,10 @@ public sealed class SubscriptionService : IDisposable
         await sync.WaitAsync();
         try
         {
+            //尚未下载到任何版本：走首次解析，失败标记“解析失败”，记录保留以便再次重试
+            if (string.IsNullOrWhiteSpace(sub.LastCid))
+                return await LoadFirstVersionAsync(sub, progress, dispatched: false);
+
             var cid = await ResolveAsync(sub.IpnsId);
             if (string.IsNullOrWhiteSpace(cid))
                 return Fail(sub, "IPNS 无法解析，请检查名称或节点状态。");
@@ -218,9 +215,10 @@ public sealed class SubscriptionService : IDisposable
             if (string.Equals(cid, sub.LastCid, StringComparison.Ordinal))
             {
                 sub.Status = IpnsSubscription.StatusUpToDate;
+                sub.LastMessage = null;
                 sub.LastCheckedAt = NowText();
                 sub.RepositoryName = probe.Manifest?.Name ?? sub.RepositoryName;
-                sub.RefreshName();
+                RefreshNames();
                 Persist();
                 log($"[{sub.Name}]已是最新版本。");
                 return (true, "已是最新版本。");
@@ -235,8 +233,9 @@ public sealed class SubscriptionService : IDisposable
             sub.LastCid = cid;
             sub.Schema = probe.Manifest?.Schema ?? sub.Schema;
             sub.RepositoryName = probe.Manifest?.Name ?? sub.RepositoryName;
-            sub.RefreshName();
+            RefreshNames();
             sub.Status = IpnsSubscription.StatusSuccess;
+            sub.LastMessage = null;
             sub.LastCheckedAt = NowText();
             Persist();
             log($"[{sub.Name}]已更新到 {cid}。");
@@ -255,6 +254,17 @@ public sealed class SubscriptionService : IDisposable
         finally
         {
             sync.Release();
+        }
+    }
+
+    /// <summary>节点就绪后自动重试上次解析失败的订阅；逐条串行，失败保持原状态</summary>
+    public async Task RetryFailedAsync(IProgress<string>? progress = null)
+    {
+        foreach (var sub in Subscriptions.ToList())
+        {
+            if (sub.Status != IpnsSubscription.StatusResolveFailed) continue;
+            //结果与失败原因统一由 UpdateAsync 写入状态与日志
+            await UpdateAsync(sub, progress);
         }
     }
 
@@ -408,6 +418,30 @@ public sealed class SubscriptionService : IDisposable
     /// <summary>保存订阅变更（别名、状态等）</summary>
     public void Persist() => AppConfig.SaveSubscriptions(Subscriptions);
 
+    /// <summary>按别名/仓库名/标识刷新全部显示名；自动名重复时追加标识末 4 位区分</summary>
+    public void RefreshNames()
+    {
+        var counts = Subscriptions
+            .Where(s => string.IsNullOrWhiteSpace(s.Alias))
+            .GroupBy(s => s.BaseName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var sub in Subscriptions)
+        {
+            var baseName = sub.BaseName;
+            sub.Name = counts.TryGetValue(baseName, out var count) && count > 1
+                ? Disambiguate(baseName, sub.IpnsId)
+                : baseName;
+        }
+    }
+
+    /// <summary>同名区分：已截断的标识名直接附加末 4 位，其余用括号标注</summary>
+    static string Disambiguate(string baseName, string id)
+    {
+        var tail = id.Length <= 4 ? id : id[^4..];
+        return baseName.EndsWith('…') ? baseName + tail : $"{baseName}（{tail}）";
+    }
+
     /// <summary>只读加载订阅数据库中的专辑列表，与本地 AlbumDict 完全隔离</summary>
     public async Task<ConcurrentDictionary<string, Album>> LoadAlbumsAsync(IpnsSubscription sub)
     {
@@ -551,6 +585,89 @@ public sealed class SubscriptionService : IDisposable
         return new(SubscriptionKind.Ipns, value, null);
     }
 
+    /// <summary>
+    /// 首次获取订阅版本：解析、读取清单、下载。
+    /// 失败时把订阅标记为“解析失败”并保留记录，便于节点恢复后重试。
+    /// </summary>
+    /// <param name="dispatched">true 表示调用方在后台线程，状态与集合变更需回到 UI 线程</param>
+    async Task<(bool Ok, string Message)> LoadFirstVersionAsync(
+        IpnsSubscription sub, IProgress<string>? progress, bool dispatched)
+    {
+        async Task<(bool Ok, string Message)> Fail(string message)
+        {
+            if (dispatched)
+                await DispatchAsync(() => MarkResolveFailed(sub, message));
+            else
+                MarkResolveFailed(sub, message);
+            return (false, message);
+        }
+
+        try
+        {
+            var cid = sub.IpnsId;
+            if (sub.IsIpns)
+            {
+                progress?.Report($"正在解析[{sub.IpnsId}]…");
+                cid = await ResolveAsync(sub.IpnsId);
+                if (string.IsNullOrWhiteSpace(cid))
+                    return await Fail("IPNS 无法解析，请检查名称或节点状态。");
+            }
+
+            progress?.Report($"正在读取[{sub.IpnsId}]的 manifest…");
+            var probe = await FetchManifestAsync(cid, strict: sub.IsSnapshot, timeoutSeconds: FirstVersionTimeoutSeconds);
+            if (probe.Error != null)
+                return await Fail(probe.Error);
+            if (sub.IsSnapshot && probe.Manifest == null)
+                return await Fail("该 CID 不是有效的快照库（缺少 manifest.json）。");
+            if (probe.Manifest != null && probe.Manifest.Schema != SupportedSchema)
+                return await Fail($"远端数据版本 {probe.Manifest.Schema} 不受支持（当前支持 {SupportedSchema}）。");
+
+            sub.RepositoryName = probe.Manifest?.Name;
+            sub.Schema = probe.Manifest?.Schema ?? SupportedSchema;
+
+            var message = await DownloadVersionAsync(sub, cid, probe.Manifest, probe.IsFolder, progress);
+            if (message != null)
+            {
+                CleanupEmptyDirectory(sub);
+                return await Fail(message);
+            }
+
+            void Succeed()
+            {
+                sub.PreviousCid = null;
+                sub.LastCid = cid;
+                sub.Status = IpnsSubscription.StatusSuccess;
+                sub.LastMessage = null;
+                sub.LastCheckedAt = NowText();
+                RefreshNames();
+                Persist();
+                Updated?.Invoke(this, sub);
+            }
+
+            if (dispatched) await DispatchAsync(Succeed);
+            else Succeed();
+
+            log($"已订阅[{sub.Name}]。");
+            return (true, $"已订阅[{sub.Name}]。");
+        }
+        catch (Exception e)
+        {
+            AppLog.Error(e, "获取订阅首个版本失败");
+            return await Fail(e.Message);
+        }
+    }
+
+    /// <summary>首次解析失败：保留记录，状态改为“解析失败”，记录时间与原因</summary>
+    void MarkResolveFailed(IpnsSubscription sub, string message)
+    {
+        //先写原因再改状态，界面在状态通知里能直接读到本次失败原因
+        sub.LastMessage = message;
+        sub.Status = IpnsSubscription.StatusResolveFailed;
+        sub.LastCheckedAt = NowText();
+        Persist();
+        log($"[{sub.Name}]解析失败：{message}");
+    }
+
     /// <summary>解析 IPNS 为根 CID</summary>
     async Task<string> ResolveAsync(string ipnsId)
     {
@@ -570,17 +687,28 @@ public sealed class SubscriptionService : IDisposable
     /// 读取远端 manifest。strict 为 true（CID 快照）时不回退"裸数据库"，
     /// 且区分"网络不可达"与"远端没有 manifest.json"两种失败。
     /// </summary>
-    async Task<ManifestProbe> FetchManifestAsync(string cid, bool strict)
+    /// <param name="timeoutSeconds">大于 0 时限制本次请求耗时，用于首次解析避免长时间等待</param>
+    async Task<ManifestProbe> FetchManifestAsync(string cid, bool strict, int timeoutSeconds = 0)
     {
+        using var cts = timeoutSeconds > 0
+            ? new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds))
+            : null;
         try
         {
             using var stream = await IPFSHttpAPI.DownloadAsync(
-                IPFSHttpAPI.BuildCommand("cat", $"{cid}/{DatabaseManifest.FileName}"));
+                IPFSHttpAPI.BuildCommand("cat", $"{cid}/{DatabaseManifest.FileName}"),
+                cts?.Token ?? CancellationToken.None);
             using var reader = new StreamReader(stream);
             var json = await reader.ReadToEndAsync();
             return DatabaseManifest.TryParse(json, out var manifest)
                 ? new ManifestProbe(manifest, true, null)
                 : new ManifestProbe(null, true, "远端 manifest 无效，已取消订阅。");
+        }
+        catch (OperationCanceledException)
+        {
+            //超时后不再等待：常见于 CID 无人提供或网络不可达
+            return new ManifestProbe(null, false,
+                $"读取远端清单超时（{timeoutSeconds} 秒），可能是该 CID 无人提供或网络不可达。");
         }
         catch (HttpRequestException e)
         {
@@ -692,6 +820,8 @@ public sealed class SubscriptionService : IDisposable
     /// <summary>更新失败：记录状态并写一行日志</summary>
     (bool Ok, string Message) Fail(IpnsSubscription sub, string message)
     {
+        //先写原因再改状态，界面在状态通知里能直接读到本次失败原因
+        sub.LastMessage = message;
         sub.Status = IpnsSubscription.StatusFailed;
         sub.LastCheckedAt = NowText();
         Persist();
@@ -798,3 +928,8 @@ public sealed class SubscriptionService : IDisposable
 
     #endregion
 }
+
+/// <summary>订阅请求的处理结果，用于界面提示</summary>
+/// <param name="Ok">是否成功</param>
+/// <param name="Message">可读结果或原因</param>
+public sealed record SubscriptionNotice(bool Ok, string Message);

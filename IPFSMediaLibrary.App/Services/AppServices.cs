@@ -80,7 +80,13 @@ public sealed class AppServices : IDisposable
     public NodeViewModel CreateNode() => new(pageContext, Node, Libraries, Repository, Subscriptions, KeyBackup);
 
     /// <summary>程序启动后在后台探测并自动启动节点；不阻塞首页加载</summary>
-    public Task InitializeNodeAsync() => Node.AutoStartAsync();
+    public async Task InitializeNodeAsync()
+    {
+        await Node.AutoStartAsync();
+        //节点就绪后自动重试上次解析失败的订阅；仍失败保持状态，用户可手动更新
+        if (Node.IsReady)
+            await Subscriptions.RetryFailedAsync(statusLog.Progress);
+    }
 
     /// <summary>启动后的备份：当天首份快照与首次密钥备份，全部在后台执行</summary>
     public async Task InitializeBackupAsync()

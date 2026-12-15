@@ -39,6 +39,12 @@ public sealed class IpnsSubscription : INotifyPropertyChanged
     /// <summary>状态：最近一次更新失败</summary>
     public const string StatusFailed = "失败";
 
+    /// <summary>状态：已入列，正在解析或下载首个版本</summary>
+    public const string StatusResolving = "解析中";
+
+    /// <summary>状态：已入列，但未能解析或下载到首个版本</summary>
+    public const string StatusResolveFailed = "解析失败";
+
     string ipnsId = string.Empty;
     SubscriptionKind kind = SubscriptionKind.Ipns;
     string name = string.Empty;
@@ -48,6 +54,7 @@ public sealed class IpnsSubscription : INotifyPropertyChanged
     string? previousCid;
     int schema;
     string? lastCheckedAt;
+    string? lastMessage;
     string status = StatusNotDownloaded;
 
     /// <summary>规范化后的 IPNS 标识或快照 CID，唯一（同类型内比较）</summary>
@@ -120,17 +127,33 @@ public sealed class IpnsSubscription : INotifyPropertyChanged
         set => Set(ref status, value);
     }
 
+    /// <summary>最近一次操作的可读原因（不持久化，仅用于界面提示）</summary>
+    [JsonIgnore]
+    public string? LastMessage
+    {
+        get => lastMessage;
+        set => Set(ref lastMessage, value);
+    }
+
     /// <summary>是否存在可回滚的上一版本（设置页"恢复上一版本"按钮据此启用）</summary>
     [JsonIgnore]
     public bool HasPrevious => !string.IsNullOrWhiteSpace(PreviousCid);
 
-    /// <summary>最近一次操作是否失败（列表状态点使用警示色）</summary>
+    /// <summary>最近一次操作是否失败（含首次解析失败，列表状态点使用警示色）</summary>
     [JsonIgnore]
-    public bool IsFailed => Status == StatusFailed;
+    public bool IsFailed => Status is StatusFailed or StatusResolveFailed;
+
+    /// <summary>首次版本是否正在解析</summary>
+    [JsonIgnore]
+    public bool IsResolving => Status == StatusResolving;
 
     /// <summary>最近一次操作是否正常（成功、已是最新或已回滚）</summary>
     [JsonIgnore]
     public bool IsHealthy => Status is StatusSuccess or StatusUpToDate or StatusRestored;
+
+    /// <summary>是否可点“更新”重试：IPNS 始终可更新，快照仅在尚未下载到版本时允许重试</summary>
+    [JsonIgnore]
+    public bool CanRetry => IsIpns || string.IsNullOrWhiteSpace(LastCid);
 
     /// <summary>是否为固定 CID 快照（不跟随更新、不可回滚）</summary>
     [JsonIgnore]
@@ -148,6 +171,18 @@ public sealed class IpnsSubscription : INotifyPropertyChanged
     [JsonIgnore]
     public string SourceTitle => IsSnapshot ? "快照" : "IPNS";
 
+    /// <summary>自动显示名的基础部分：别名优先，其次仓库名，最后是“订阅/快照 + 标识前缀”</summary>
+    [JsonIgnore]
+    public string BaseName => !string.IsNullOrWhiteSpace(Alias)
+        ? Alias!.Trim()
+        : !string.IsNullOrWhiteSpace(RepositoryName)
+            ? RepositoryName!
+            : (IsSnapshot ? "快照 " : "订阅 ") + ShortId;
+
+    /// <summary>标识的短形式：不超过 16 位原样显示，否则取前 12 位加省略号</summary>
+    [JsonIgnore]
+    public string ShortId => IpnsId.Length <= 16 ? IpnsId : IpnsId[..12] + "…";
+
     /// <summary>本地目录名：sub- + IpnsId 的 SHA256 前 8 位十六进制</summary>
     [JsonIgnore]
     public string DirectoryName =>
@@ -156,12 +191,7 @@ public sealed class IpnsSubscription : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     /// <summary>按当前别名与仓库名刷新显示名</summary>
-    public void RefreshName()
-    {
-        Name = string.IsNullOrWhiteSpace(Alias)
-            ? (string.IsNullOrWhiteSpace(RepositoryName) ? "未命名订阅" : RepositoryName!)
-            : Alias!.Trim();
-    }
+    public void RefreshName() => Name = BaseName;
 
     /// <summary>当前版本数据库路径</summary>
     public string GetCurrentPath(string subscriptionsRoot)
@@ -183,6 +213,7 @@ public sealed class IpnsSubscription : INotifyPropertyChanged
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsFailed)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsHealthy)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsResolving)));
         }
         if (propertyName == nameof(Kind))
         {
@@ -190,7 +221,10 @@ public sealed class IpnsSubscription : INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsIpns)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SourceLabel)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SourceTitle)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanRetry)));
         }
+        if (propertyName == nameof(LastCid))
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanRetry)));
         return true;
     }
 }
