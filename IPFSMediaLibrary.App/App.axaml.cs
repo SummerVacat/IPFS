@@ -62,7 +62,7 @@ public partial class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    /// <summary>显示并激活主窗口（托盘双击或第二实例启动时调用）</summary>
+    /// <summary>显示并激活主窗口（托盘左键单击、菜单项或第二实例启动时调用）</summary>
     public static void ShowMainWindow()
     {
         var window = MainWindow;
@@ -125,6 +125,9 @@ public partial class App : Application
         IsExiting = true;
         desktop?.Shutdown();
     }
+
+    /// <summary>托盘左键单击：显示并激活主窗口</summary>
+    void OnTrayClicked(object? sender, EventArgs e) => ShowMainWindow();
 
     void OnTrayShow(object? sender, EventArgs e) => ShowMainWindow();
 

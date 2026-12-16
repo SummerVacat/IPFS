@@ -46,7 +46,7 @@
     <!-- 托盘常驻：显示主界面、启停内置节点与真正退出 -->
     <TrayIcon.Icons>
         <TrayIcons>
-            <TrayIcon Icon="avares://IPFSMediaLibrary/Assets/IPFS_256x256.ico" ToolTipText="IPFS 媒体库">
+            <TrayIcon Icon="avares://IPFSMediaLibrary/Assets/IPFS_256x256.ico" ToolTipText="IPFS 媒体库" Clicked="OnTrayClicked">
                 <TrayIcon.Menu>
                     <NativeMenu>
                         <NativeMenuItem Header="显示主界面" Click="OnTrayShow" />
