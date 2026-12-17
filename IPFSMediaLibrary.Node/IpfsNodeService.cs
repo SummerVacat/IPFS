@@ -13,7 +13,7 @@ namespace IPFSMediaLibrary.Node;
 /// 启停本程序启动的 daemon、读写仓库 config，并解析运行期有效 API/网关地址。
 /// 原则：不自动初始化仓库、不停止或修改外部节点、检查过程只读。
 /// </summary>
-public sealed partial class IpfsNodeService : INodeStatus, IDisposable
+public sealed partial class IPFSNodeService : INodeStatus, IDisposable
 {
     /// <summary>API 探测超时</summary>
     const int ProbeTimeoutMs = 1500;
@@ -73,7 +73,7 @@ public sealed partial class IpfsNodeService : INodeStatus, IDisposable
     /// <summary>IPNS 密钥新建或删除后触发，供节点页与设置页刷新</summary>
     public event EventHandler? KeysChanged;
 
-    public IpfsNodeService()
+    public IPFSNodeService()
     {
         settings = NodeSettings.Load(SettingsFilePath, out var warning);
         StartupWarning = warning;

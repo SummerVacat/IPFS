@@ -11,7 +11,7 @@ namespace IPFSMediaLibrary.Services;
 public sealed class UpdateScheduler : IDisposable
 {
     readonly UpdateService update;
-    readonly IpfsNodeService node;
+    readonly IPFSNodeService node;
     readonly IStatusLogService log;
     readonly DispatcherTimer timer = new();
     readonly CancellationTokenSource cts = new();
@@ -20,7 +20,7 @@ public sealed class UpdateScheduler : IDisposable
     bool disposed;
     string? notifiedVersion;
 
-    public UpdateScheduler(UpdateService update, IpfsNodeService node, IStatusLogService log)
+    public UpdateScheduler(UpdateService update, IPFSNodeService node, IStatusLogService log)
     {
         this.update = update;
         this.node = node;

@@ -24,6 +24,7 @@ public partial class HomeViewModel : PageViewModelBase
     readonly SubscriptionService subscriptions;
     readonly INavigationService navigation;
     readonly INodeStatus nodeStatus;
+    readonly UploadQueueService uploadQueue;
     readonly Func<Album, DetailViewModel> createDetail;
 
     CancellationTokenSource coverCts = new();
@@ -31,8 +32,8 @@ public partial class HomeViewModel : PageViewModelBase
     /// <summary>节点未就绪时封面加载被推迟；就绪后由 <see cref="INodeStatus.StateChanged"/> 补加载</summary>
     bool coversPending;
 
-    /// <summary>当前上传的取消源，未上传时为 null</summary>
-    CancellationTokenSource? uploadCts;
+    /// <summary>上传队列占用 IsBusy 的标记，避免队列结束时误清其他操作的忙碌状态</summary>
+    bool uploadBusy;
 
     /// <summary>当前下载的取消源，未下载时为 null</summary>
     CancellationTokenSource? downloadCts;
@@ -116,17 +117,16 @@ public partial class HomeViewModel : PageViewModelBase
 
     #region 构造与初始化
 
-    public HomeViewModel(PageContext context, LibraryService libraries, RepositoryService repository,
-        SubscriptionService subscriptions, INavigationService navigation, INodeStatus nodeStatus,
-        Func<Album, DetailViewModel> createDetail)
+    public HomeViewModel(PageContext context, ServiceHub hub)
         : base(context)
     {
-        this.libraries = libraries;
-        this.repository = repository;
-        this.subscriptions = subscriptions;
-        this.navigation = navigation;
-        this.nodeStatus = nodeStatus;
-        this.createDetail = createDetail;
+        libraries = hub.Get<LibraryService>(this);
+        repository = hub.Get<RepositoryService>(this);
+        subscriptions = hub.Get<SubscriptionService>(this);
+        navigation = hub.Get<INavigationService>(this);
+        nodeStatus = hub.Get<INodeStatus>(this);
+        uploadQueue = hub.Get<UploadQueueService>(this);
+        createDetail = hub.CreateDetail;
         lastActiveLibraryId = libraries.ActiveLibrary.Id;
 
         Albums.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsEmpty));
@@ -140,6 +140,9 @@ public partial class HomeViewModel : PageViewModelBase
         libraries.LibrariesChanged += OnLibrariesChanged;
         //节点就绪后补加载此前被推迟的封面
         nodeStatus.StateChanged += OnNodeStatusChanged;
+        uploadQueue.StateChanged += OnUploadQueueStateChanged;
+        uploadQueue.Completed += OnUploadCompleted;
+        SyncUploadState();
     }
 
     /// <summary>启动时初始化激活库并加载专辑列表</summary>
@@ -188,75 +191,87 @@ public partial class HomeViewModel : PageViewModelBase
             await UploadAlbumAsync(library);
     }
 
-    /// <summary>上传专辑到指定本地库：非当前库会先加载，但不切换当前视图</summary>
+    /// <summary>上传专辑到指定本地库：多选目录批量入队，上传 worker 顺序执行，不阻塞界面</summary>
     async Task UploadAlbumAsync(LocalLibrary library)
     {
-        if (IsBusy) return;
+        //非上传期间的其他忙碌操作仍互斥；上传队列进行中允许继续入队
+        if (IsBusy && !uploadQueue.IsUploading) return;
 
-        var service = libraries.GetService(library);
         if (!libraries.IsInitialized(library))
         {
             Log.SetStatus($"正在加载本地库[{library.Name}]…");
             await libraries.GetInitializedAsync(library, Log.Progress);
         }
 
-        var path = await Dialogs.PickFolderAsync("选择专辑文件夹", AppConfig.UploadFolder);
-        if (string.IsNullOrEmpty(path)) return;
+        var folders = await Dialogs.PickFoldersAsync("选择专辑文件夹（可多选）", AppConfig.UploadFolder);
+        if (folders.Count == 0) return;
         //选完目录即记录，下次上传直接定位到这里
-        AppConfig.SaveUploadFolder(path);
-        //IPFSService.UploadAsync 约定路径末尾不得有分隔符
-        path = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-        using var cts = new CancellationTokenSource();
-        uploadCts = cts;
-        IsUploading = true;
-        IsBusy = true;
-        var succeeded = false;
-        try
-        {
-            Log.SetStatus($"上传 {Path.GetFileName(path)} …");
-            await service.UploadAsync(path, Log.Progress, cts.Token);
-            succeeded = true;
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
-        {
-            Log.Append("已取消上传。");
-            Log.SetStatus("上传已取消");
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error(ex, "上传专辑失败");
-            //上传与IPNS发布是两步：发布失败时专辑已入库，仍需刷新列表
-            Log.Append($"上传流程出错：{ex.Message}");
-        }
-        finally
-        {
-            uploadCts = null;
-            IsUploading = false;
-            var isActive = string.Equals(ActiveSource?.Library?.Id, library.Id, StringComparison.Ordinal);
-            if (isActive)
-            {
-                RefreshAlbums();
-                Log.Append($"列表已刷新，共 {Albums.Count} 个专辑。");
-            }
-            else
-            {
-                //非当前库上传不切换视图，只提示结果
-                Log.Append($"已上传到本地库[{library.Name}]，切换到该库后可查看。");
-            }
-            if (succeeded) Log.SetStatus($"上传完成：{Path.GetFileName(path)}");
-            IsBusy = false;
-        }
+        AppConfig.SaveUploadFolder(folders[0]);
+        uploadQueue.EnqueueMany(library, folders);
     }
 
-    /// <summary>取消正在进行的上传；已上传完成的部分不写库，IPNS 也不会更新</summary>
+    /// <summary>取消当前正在上传的任务并清空待上传队列</summary>
     [RelayCommand(CanExecute = nameof(CanCancelUpload))]
     void CancelUpload()
     {
-        if (uploadCts == null) return;
+        if (!uploadQueue.IsUploading) return;
         Log.SetStatus("正在取消上传…");
-        uploadCts.Cancel();
+        uploadQueue.CancelAll();
     }
+
+    /// <summary>上传队列状态变化（可能在后台线程）：同步界面忙碌状态与取消按钮</summary>
+    void OnUploadQueueStateChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(SyncUploadState);
+
+    void SyncUploadState()
+    {
+        if (disposed) return;
+        var active = uploadQueue.IsUploading;
+        IsUploading = active;
+        if (active && !uploadBusy)
+        {
+            uploadBusy = true;
+            IsBusy = true;
+        }
+        else if (!active && uploadBusy)
+        {
+            uploadBusy = false;
+            if (IsBusy) IsBusy = false;
+        }
+    }
+
+    /// <summary>单个上传任务结束：写日志并刷新对应库的列表</summary>
+    void OnUploadCompleted(object? sender, UploadCompletedEventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        if (disposed) return;
+        var request = e.Request;
+        var library = libraries.Libraries.FirstOrDefault(lib =>
+            string.Equals(lib.Id, request.LibraryId, StringComparison.Ordinal));
+        var libraryName = library?.Name ?? "本地库";
+
+        if (e.Canceled)
+        {
+            Log.Append($"已取消上传[{request.AlbumName}]。");
+            return;
+        }
+        if (!e.Success)
+        {
+            Log.Append($"上传[{request.AlbumName}]失败：{e.Error?.Message}");
+            return;
+        }
+
+        Log.Append($"上传完成：{request.AlbumName}（后台发布中）");
+        var isActive = string.Equals(ActiveSource?.Library?.Id, request.LibraryId, StringComparison.Ordinal);
+        if (isActive)
+        {
+            RefreshAlbums();
+            Log.Append($"列表已刷新，共 {Albums.Count} 个专辑。");
+        }
+        else
+        {
+            //非当前库上传不切换视图，只提示结果
+            Log.Append($"已上传到本地库[{libraryName}]，切换到该库后可查看。");
+        }
+    });
 
     /// <summary>取消正在进行的下载；未完成的目录与 tar 会被清理</summary>
     [RelayCommand(CanExecute = nameof(CanCancelDownload))]
@@ -344,9 +359,10 @@ public partial class HomeViewModel : PageViewModelBase
 
     #region 命令可用性
 
-    bool CanUpload() => !IsBusy && IsLocalSource;
+    bool CanUpload() => (!IsBusy || uploadQueue.IsUploading) && IsLocalSource;
 
-    bool CanUploadToLibrary(AlbumSource? source) => !IsBusy && source?.Library != null;
+    bool CanUploadToLibrary(AlbumSource? source) =>
+        (!IsBusy || uploadQueue.IsUploading) && source?.Library != null;
 
     bool CanRefresh() => !IsBusy;
 
@@ -1161,23 +1177,20 @@ public partial class HomeViewModel : PageViewModelBase
         }
     }
 
-    /// <summary>立即把指定库的数据库发布到它的 IPNS 密钥</summary>
+    /// <summary>把指定库的数据库加入后台发布队列并立即返回</summary>
     public async Task PublishLibraryAsync(LocalLibrary library)
     {
-        IsBusy = true;
         try
         {
-            Log.SetStatus($"正在发布本地库[{library.Name}]…");
-            await libraries.GetService(library).PublishDatabaseAsync(library.Name, Log.Progress);
+            if (!libraries.IsInitialized(library))
+                await libraries.GetInitializedAsync(library, Log.Progress);
+            libraries.RequestPublish(library);
+            Log.Append($"本地库[{library.Name}]已加入后台发布队列。");
         }
         catch (Exception ex)
         {
             AppLog.Error(ex, "发布本地库失败");
             Log.Append($"发布本地库[{library.Name}]失败：{ex.Message}");
-        }
-        finally
-        {
-            IsBusy = false;
         }
     }
 
@@ -1195,12 +1208,13 @@ public partial class HomeViewModel : PageViewModelBase
         subscriptions.Restored -= OnSubscriptionVersionChanged;
         libraries.LibrariesChanged -= OnLibrariesChanged;
         nodeStatus.StateChanged -= OnNodeStatusChanged;
+        uploadQueue.StateChanged -= OnUploadQueueStateChanged;
+        uploadQueue.Completed -= OnUploadCompleted;
 
         foreach (var tracked in trackedSubscriptions)
             tracked.PropertyChanged -= OnSubscriptionPropertyChanged;
         trackedSubscriptions.Clear();
 
-        uploadCts?.Cancel();
         cacheCts?.Cancel();
         coverCts.Cancel();
         coverCts.Dispose();

@@ -48,7 +48,7 @@ public partial class SettingsViewModel : PageViewModelBase
     readonly LibraryService libraries;
     readonly SubscriptionService subscriptions;
     readonly SubscriptionUpdateScheduler updateScheduler;
-    readonly IpfsNodeService node;
+    readonly IPFSNodeService node;
     readonly BackupService backup;
 
     /// <summary>软件更新卡片的状态与命令</summary>
@@ -204,16 +204,14 @@ public partial class SettingsViewModel : PageViewModelBase
 
     #endregion
 
-    public SettingsViewModel(PageContext context, LibraryService libraries,
-        SubscriptionService subscriptions, SubscriptionUpdateScheduler updateScheduler,
-        IpfsNodeService node, BackupService backup, UpdateService updates) : base(context)
+    public SettingsViewModel(PageContext context, ServiceHub hub) : base(context)
     {
-        this.libraries = libraries;
-        this.subscriptions = subscriptions;
-        this.updateScheduler = updateScheduler;
-        this.node = node;
-        this.backup = backup;
-        Update = new UpdateViewModel(context, updates, node);
+        libraries = hub.Get<LibraryService>(this);
+        subscriptions = hub.Get<SubscriptionService>(this);
+        updateScheduler = hub.Get<SubscriptionUpdateScheduler>(this);
+        node = hub.Get<IPFSNodeService>(this);
+        backup = hub.Get<BackupService>(this);
+        Update = new UpdateViewModel(context, hub.Get<UpdateService>(this), node);
         startupRootFolder = AppConfig.RootFolder;
 
         initializing = true;
@@ -471,23 +469,19 @@ public partial class SettingsViewModel : PageViewModelBase
         return true;
     }
 
-    /// <summary>立即发布指定库</summary>
+    /// <summary>把指定库的数据库加入后台发布队列并立即返回</summary>
     public async Task PublishLibraryAsync(LocalLibrary library)
     {
-        IsBusy = true;
         try
         {
             await libraries.GetInitializedAsync(library, Log.Progress);
-            await libraries.GetService(library).PublishDatabaseAsync(library.Name, Log.Progress);
+            libraries.RequestPublish(library);
+            Log.Append($"本地库[{library.Name}]已加入后台发布队列。");
         }
         catch (Exception ex)
         {
             AppLog.Error(ex, "发布本地库失败");
             Log.Append($"发布本地库[{library.Name}]失败：{ex.Message}");
-        }
-        finally
-        {
-            IsBusy = false;
         }
     }
 

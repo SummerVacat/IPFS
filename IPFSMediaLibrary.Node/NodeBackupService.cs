@@ -53,11 +53,11 @@ public sealed class NodeBackupService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    readonly IpfsNodeService node;
+    readonly IPFSNodeService node;
     readonly Func<string> backupFolderProvider;
     readonly SemaphoreSlim gate = new(1, 1);
 
-    public NodeBackupService(IpfsNodeService node, Func<string> backupFolderProvider)
+    public NodeBackupService(IPFSNodeService node, Func<string> backupFolderProvider)
     {
         this.node = node;
         this.backupFolderProvider = backupFolderProvider;
@@ -178,7 +178,7 @@ public sealed class NodeBackupService
             }
 
             //每次备份都同步覆盖 node.json，保证仓库路径与密钥来自同一状态
-            var nodeJson = IpfsNodeService.SettingsFilePath;
+            var nodeJson = IPFSNodeService.SettingsFilePath;
             if (File.Exists(nodeJson))
                 CopyOverwrite(nodeJson, Path.Combine(folder, NodeSettingsFileName));
 
@@ -251,7 +251,7 @@ public sealed class NodeBackupService
                 string resolved;
                 try
                 {
-                    resolved = Path.GetFullPath(imported.RepositoryPath, IpfsNodeService.NodeDirectory);
+                    resolved = Path.GetFullPath(imported.RepositoryPath, IPFSNodeService.NodeDirectory);
                 }
                 catch (Exception e)
                 {

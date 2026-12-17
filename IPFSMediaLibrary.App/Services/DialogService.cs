@@ -32,6 +32,19 @@ public sealed class DialogService(TopLevel owner) : IDialogService
         return folders.Count == 0 ? null : folders[0].Path.LocalPath;
     }
 
+    public async Task<IReadOnlyList<string>> PickFoldersAsync(string title, string? suggestedFolder = null)
+    {
+        var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = true,
+            SuggestedStartLocation = await TryGetStartFolderAsync(suggestedFolder, isFile: false)
+        });
+        return folders.Count == 0
+            ? []
+            : folders.Select(folder => folder.Path.LocalPath).ToList();
+    }
+
     /// <summary>把本地路径转换为选择器起点；路径不存在时返回 null，退回系统默认位置</summary>
     async Task<IStorageFolder?> TryGetStartFolderAsync(string? path, bool isFile)
     {

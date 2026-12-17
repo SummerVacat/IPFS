@@ -33,7 +33,7 @@ public sealed record NodeIpnsKeyItem(
 
 /// <summary>
 /// 节点维护页：节点状态、节点程序、启动与运行、仓库、容量、IPNS 续期、
-/// 仓库维护与分享连通性。只通过 <see cref="IpfsNodeService"/> 操作进程与文件。
+/// 仓库维护与分享连通性。只通过 <see cref="IPFSNodeService"/> 操作进程与文件。
 /// </summary>
 public partial class NodeViewModel : PageViewModelBase
 {
@@ -43,7 +43,7 @@ public partial class NodeViewModel : PageViewModelBase
     /// <summary>连通性查询超时</summary>
     static readonly TimeSpan ShareStatusTimeout = TimeSpan.FromSeconds(5);
 
-    readonly IpfsNodeService node;
+    readonly IPFSNodeService node;
     readonly LibraryService libraries;
     readonly RepositoryService repository;
     readonly SubscriptionService subscriptions;
@@ -57,14 +57,13 @@ public partial class NodeViewModel : PageViewModelBase
 
     #region 构造与生命周期
 
-    public NodeViewModel(PageContext context, IpfsNodeService node, LibraryService libraries,
-        RepositoryService repository, SubscriptionService subscriptions, NodeBackupService keyBackup) : base(context)
+    public NodeViewModel(PageContext context, ServiceHub hub) : base(context)
     {
-        this.node = node;
-        this.libraries = libraries;
-        this.repository = repository;
-        this.subscriptions = subscriptions;
-        this.keyBackup = keyBackup;
+        node = hub.Get<IPFSNodeService>(this);
+        libraries = hub.Get<LibraryService>(this);
+        repository = hub.Get<RepositoryService>(this);
+        subscriptions = hub.Get<SubscriptionService>(this);
+        keyBackup = hub.Get<NodeBackupService>(this);
 
         uptimeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         uptimeTimer.Tick += (_, _) => RefreshUptime();
@@ -415,7 +414,7 @@ public partial class NodeViewModel : PageViewModelBase
     {
         //起点优先用当前程序路径；未找到时定位到程序目录\Node\ipfs.exe
         var suggested = node.ResolveExecutablePath()
-                        ?? Path.Combine(IpfsNodeService.NodeDirectory, "ipfs.exe");
+                        ?? Path.Combine(IPFSNodeService.NodeDirectory, "ipfs.exe");
         var file = await Dialogs.PickFileAsync("选择 ipfs.exe", "可执行文件", ["*.exe"], suggested);
         if (string.IsNullOrWhiteSpace(file)) return;
 
@@ -436,8 +435,8 @@ public partial class NodeViewModel : PageViewModelBase
     {
         try
         {
-            Directory.CreateDirectory(IpfsNodeService.NodeDirectory);
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{IpfsNodeService.NodeDirectory}\"")
+            Directory.CreateDirectory(IPFSNodeService.NodeDirectory);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{IPFSNodeService.NodeDirectory}\"")
             {
                 UseShellExecute = true
             });
@@ -455,7 +454,7 @@ public partial class NodeViewModel : PageViewModelBase
     {
         try
         {
-            var path = IpfsNodeService.NodeLogFilePath;
+            var path = IPFSNodeService.NodeLogFilePath;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             if (!File.Exists(path)) File.WriteAllText(path, string.Empty);
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
@@ -519,7 +518,7 @@ public partial class NodeViewModel : PageViewModelBase
         StartMinimizedToTray = settings.StartMinimizedToTray;
         CloseToTray = settings.CloseToTray;
         RepositoryPathInput = node.ResolveRepositoryPath();
-        NodeConfigPathText = IpfsNodeService.SettingsFilePath;
+        NodeConfigPathText = IPFSNodeService.SettingsFilePath;
         loadingSettings = false;
 
         AutoStartStateText = AutoStartService.IsEnabled() ? "已启用" : "未启用";
@@ -793,7 +792,7 @@ public partial class NodeViewModel : PageViewModelBase
         var edited = await Dialogs.EditJsonAsync("修改仓库 config", path, json);
         if (edited == null) return;
 
-        if (!IpfsNodeService.TryParseEndpoints(edited, out var endpoints, out var error))
+        if (!IPFSNodeService.TryParseEndpoints(edited, out var endpoints, out var error))
         {
             ConfigMessage = error ?? "config 校验未通过。";
             return;
@@ -916,7 +915,7 @@ public partial class NodeViewModel : PageViewModelBase
         }
 
         var maxText = await node.ReadStorageMaxTextAsync();
-        max ??= IpfsNodeService.SizeToBytes(maxText);
+        max ??= IPFSNodeService.SizeToBytes(maxText);
         StorageMaxInput = maxText ?? string.Empty;
         StorageUsedText = used is null ? "—" : FormatSize(used.Value);
         StorageMaxText = max is null or <= 0 ? "—" : FormatSize(max.Value);
@@ -951,7 +950,7 @@ public partial class NodeViewModel : PageViewModelBase
     [RelayCommand(CanExecute = nameof(CanSaveCapacity))]
     async Task SaveCapacityAsync()
     {
-        if (!IpfsNodeService.TryNormalizeSize(StorageMaxInput, out _))
+        if (!IPFSNodeService.TryNormalizeSize(StorageMaxInput, out _))
         {
             CapacityMessage = "容量格式无效，请填写正整数加单位（如 10GB）或字节数。";
             return;
@@ -1085,7 +1084,7 @@ public partial class NodeViewModel : PageViewModelBase
             string.Empty,
             value =>
             {
-                var invalid = IpfsNodeService.ValidateKeyName(value);
+                var invalid = IPFSNodeService.ValidateKeyName(value);
                 if (invalid != null) return invalid;
                 if (string.Equals(value, "self", StringComparison.OrdinalIgnoreCase))
                     return "self 是节点身份密钥，不能使用。";

@@ -25,9 +25,10 @@ public interface INavigationService
 /// <summary>
 /// 轻量页面导航实现：用栈保存历史，页面切换由 Shell 的 ContentControl 呈现。
 /// </summary>
-public sealed partial class NavigationService : ObservableObject, INavigationService
+public sealed partial class NavigationService : ObservableObject, INavigationService, IDisposable
 {
     readonly Stack<ObservableObject> history = new();
+    bool disposed;
 
     [ObservableProperty]
     private ObservableObject? currentPage;
@@ -101,6 +102,14 @@ public sealed partial class NavigationService : ObservableObject, INavigationSer
 
         CurrentPage = null;
         CanGoBack = false;
+    }
+
+    /// <summary>统一释放入口：幂等释放当前页面与返回栈（由 ServiceHub.Dispose 最先调用）</summary>
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        DisposePages();
     }
 
     /// <summary>页面离开可视树后释放其资源（详情页会在此停止播放并释放位图）</summary>

@@ -18,6 +18,8 @@ public sealed class LocalLibrary : INotifyPropertyChanged
     string publishKeyName = AppConfig.DefaultPublishKeyName;
     string? lastPublishedCid;
     string? lastPublishedAt;
+    bool publishPending;
+    bool isPublishing;
 
     /// <summary>库身份：GUID 的 32 位十六进制，创建后不变，也是磁盘目录名</summary>
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -50,6 +52,21 @@ public sealed class LocalLibrary : INotifyPropertyChanged
         set => Set(ref lastPublishedAt, value);
     }
 
+    /// <summary>数据库是否有尚未发布到 IPNS 的变更；持久化到 settings.json，供启动/节点就绪后补发</summary>
+    public bool PublishPending
+    {
+        get => publishPending;
+        set => Set(ref publishPending, value);
+    }
+
+    /// <summary>当前是否正在执行发布（运行期瞬态，不持久化）</summary>
+    [JsonIgnore]
+    public bool IsPublishing
+    {
+        get => isPublishing;
+        set => Set(ref isPublishing, value);
+    }
+
     /// <summary>创建时间（ISO 8601），左栏按它升序排列</summary>
     public string CreatedAt { get; set; } = DateTimeOffset.Now.ToString("O");
 
@@ -75,9 +92,17 @@ public sealed class LocalLibrary : INotifyPropertyChanged
 
     /// <summary>设置页展示的发布状态；发布时间转成本地时区显示到分钟</summary>
     [JsonIgnore]
-    public string PublishStateText => string.IsNullOrWhiteSpace(LastPublishedCid)
-        ? "尚未发布"
-        : $"最近发布：{FormatPublishedAt(LastPublishedAt)}";
+    public string PublishStateText
+    {
+        get
+        {
+            if (IsPublishing) return "正在发布…";
+            if (PublishPending) return "等待发布";
+            return string.IsNullOrWhiteSpace(LastPublishedCid)
+                ? "尚未发布"
+                : $"最近发布：{FormatPublishedAt(LastPublishedAt)}";
+        }
+    }
 
     /// <summary>历史数据存的是 ISO 8601（O 格式），显示时转本地时间，避免出现小数秒与时区偏移</summary>
     static string FormatPublishedAt(string? value)
@@ -96,7 +121,8 @@ public sealed class LocalLibrary : INotifyPropertyChanged
         if (EqualityComparer<T>.Default.Equals(field, value)) return false;
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-        if (propertyName is nameof(LastPublishedCid) or nameof(LastPublishedAt))
+        if (propertyName is nameof(LastPublishedCid) or nameof(LastPublishedAt)
+            or nameof(PublishPending) or nameof(IsPublishing))
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PublishStateText)));
         return true;
     }

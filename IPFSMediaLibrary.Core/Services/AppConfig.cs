@@ -27,6 +27,9 @@ public static class AppConfig
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    /// <summary>配置文件写入锁：界面线程与后台发布线程可能同时保存配置</summary>
+    static readonly object persistLock = new();
+
     /// <summary>
     /// 数据根目录绝对路径：数据库、订阅缓存与发布暂存都放在这里。
     /// 相对路径按可执行文件所在目录解析，避免快捷方式或不同工作目录启动时读写两套 Data。
@@ -393,32 +396,38 @@ public static class AppConfig
     /// <summary>把当前内存配置整体写回 settings.json，失败静默（界面偏好不应阻断主流程）</summary>
     static bool Persist()
     {
-        try
+        lock (persistLock)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(ConfigFilePath)!);
-            var data = new AppSettingsData
+            try
             {
-                ApiBaseUrl = ApiBaseUrl,
-                GatewayBaseUrl = GatewayBaseUrl,
-                RootFolderName = RootFolderName,
-                IsDarkMode = IsDarkMode,
-                Libraries = libraries.ToList(),
-                ActiveLibraryId = ActiveLibraryId,
-                Subscriptions = Subscriptions.ToList(),
-                AutoUpdateEnabled = AutoUpdateEnabled,
-                AutoUpdateIntervalMinutes = AutoUpdateIntervalMinutes,
-                BackupFolder = string.IsNullOrWhiteSpace(BackupFolderName) ? null : BackupFolderName,
-                DownloadFolder = string.IsNullOrWhiteSpace(DownloadFolderName) ? null : DownloadFolderName,
-                UploadFolder = string.IsNullOrWhiteSpace(UploadFolderName) ? null : UploadFolderName,
-                ContinuousPlayback = ContinuousPlayback
-            };
-            File.WriteAllText(ConfigFilePath, JsonSerializer.Serialize(data, jsonOptions));
-            return true;
-        }
-        catch (Exception e)
-        {
-            AppLog.Error(e, "保存配置失败");
-            return false;
+                Directory.CreateDirectory(Path.GetDirectoryName(ConfigFilePath)!);
+                var data = new AppSettingsData
+                {
+                    ApiBaseUrl = ApiBaseUrl,
+                    GatewayBaseUrl = GatewayBaseUrl,
+                    RootFolderName = RootFolderName,
+                    IsDarkMode = IsDarkMode,
+                    Libraries = libraries.ToList(),
+                    ActiveLibraryId = ActiveLibraryId,
+                    Subscriptions = Subscriptions.ToList(),
+                    AutoUpdateEnabled = AutoUpdateEnabled,
+                    AutoUpdateIntervalMinutes = AutoUpdateIntervalMinutes,
+                    BackupFolder = string.IsNullOrWhiteSpace(BackupFolderName) ? null : BackupFolderName,
+                    DownloadFolder = string.IsNullOrWhiteSpace(DownloadFolderName) ? null : DownloadFolderName,
+                    UploadFolder = string.IsNullOrWhiteSpace(UploadFolderName) ? null : UploadFolderName,
+                    ContinuousPlayback = ContinuousPlayback
+                };
+                //临时文件 + 原子替换，避免并发写入或中途失败留下损坏的 settings.json
+                var tempPath = ConfigFilePath + ".tmp";
+                File.WriteAllText(tempPath, JsonSerializer.Serialize(data, jsonOptions));
+                File.Move(tempPath, ConfigFilePath, overwrite: true);
+                return true;
+            }
+            catch (Exception e)
+            {
+                AppLog.Error(e, "保存配置失败");
+                return false;
+            }
         }
     }
 

@@ -59,6 +59,9 @@ public interface IStatusLogService : INotifyPropertyChanged
 
     /// <summary>追加一条日志，同时把状态栏更新为该消息</summary>
     void Append(string message);
+
+    /// <summary>仅追加一条日志行，不修改状态栏（供后台发布等不抢占前台进度的场景使用）</summary>
+    void AppendLog(string message);
 }
 
 /// <summary>
@@ -69,6 +72,9 @@ public interface IDialogService
 {
     /// <summary>选择文件夹，取消时返回 null；suggestedFolder 存在时作为起始位置</summary>
     Task<string?> PickFolderAsync(string title, string? suggestedFolder = null);
+
+    /// <summary>选择多个文件夹，取消时返回空集合；suggestedFolder 存在时作为起始位置</summary>
+    Task<IReadOnlyList<string>> PickFoldersAsync(string title, string? suggestedFolder = null);
 
     /// <summary>选择视频文件，取消时返回 null</summary>
     Task<string?> PickVideoFileAsync(string title);

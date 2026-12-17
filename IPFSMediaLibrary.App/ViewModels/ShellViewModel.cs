@@ -30,7 +30,7 @@ public partial class ShellViewModel : ObservableObject, IDisposable
     private bool isSettingsPage;
 
     /// <summary>节点管理服务：供托盘与关闭到托盘读取配置</summary>
-    public IpfsNodeService Node => services.Node;
+    public IPFSNodeService Node => services.Node;
 
     /// <summary>顶栏上传按钮是否可见：仅首页且数据源为本地时显示</summary>
     [ObservableProperty]

@@ -53,6 +53,18 @@ public sealed partial class StatusLogService : ObservableObject, IStatusLogServi
         });
     }
 
+    /// <summary>仅追加日志行，不改状态栏</summary>
+    public void AppendLog(string message)
+    {
+        var line = $"[{DateTimeOffset.Now:HH:mm:ss}] {message}";
+        Dispatch(() =>
+        {
+            LogEntries.Add(line);
+            if (LogEntries.Count > MaxEntries)
+                LogEntries.RemoveAt(0);
+        });
+    }
+
     void Dispatch(Action action)
     {
         if (dispatch is null) action();

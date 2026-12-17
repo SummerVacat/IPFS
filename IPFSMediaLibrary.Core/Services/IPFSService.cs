@@ -12,9 +12,16 @@ public partial class IPFSService : IDisposable
     /// <summary>该实例对应的本地库（数据库、发布密钥与暂存目录都由它决定）</summary>
     public LocalLibrary Library { get; }
 
-    public IPFSService(LocalLibrary library)
+    /// <summary>数据库写入与发布快照复制互斥，避免上传写库时复制出不一致的快照</summary>
+    readonly SemaphoreSlim dbGate = new(1, 1);
+
+    /// <summary>发布请求转发给 LibraryService 的统一发布队列</summary>
+    readonly Action<IPFSService>? publishRequester;
+
+    public IPFSService(LocalLibrary library, Action<IPFSService>? publishRequester = null)
     {
         Library = library;
+        this.publishRequester = publishRequester;
         //数据库固定名放在库目录下：改名不会搬动文件，迁移失败时临时指向老路径
         SQLKit = new SQLiteKit(Path.GetFileName(library.DatabaseFilePath), Path.GetDirectoryName(library.DatabaseFilePath)!);
     }
@@ -79,7 +86,7 @@ public partial class IPFSService : IDisposable
             throw new Exception($"未找到该专辑{albumName}信息。");
     }
     /// <summary>
-    /// 上传一个文件夹到IPFS网络，更新数据库，并发布数据库到IPNS
+    /// 上传一个文件夹到IPFS网络并更新数据库；写库成功后只把发布请求加入后台队列，不等待发布完成
     /// </summary>
     /// <param name="path">专辑路径，最后不得有'\'</param>
     /// <param name="progress"></param>
@@ -92,21 +99,17 @@ public partial class IPFSService : IDisposable
         progress?.Report($"上传[{albumName}]成功");
         Album album = new(albumName, result);
         AlbumDict.AddOrUpdate(album.Name, album, (key, oldValue) => album);
-        await album.DataUpdateAsync(SQLKit);//根据结果更新数据库
+        await dbGate.WaitAsync(token);
         try
         {
-            await PublishDatabaseAsync(albumName, progress, token);//发布数据库到IPNS
+            await album.DataUpdateAsync(SQLKit);//根据结果更新数据库
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        finally
         {
-            throw;
+            dbGate.Release();
         }
-        catch (Exception e)
-        {
-            //专辑已写入本地数据库，发布失败只影响 IPNS 更新，不应把上传整体判为失败
-            AppLog.Error(e, "发布数据库失败");
-            progress?.Report($"专辑[{albumName}]已保存，IPNS 发布失败：{e.Message}");
-        }
+        RequestPublish();//只入队发布，不等待发布完成
+        progress?.Report($"上传[{albumName}]完成，数据库已加入后台发布队列。");
     }
     /// <summary>
     /// 删除一个专辑：解除 IPFS 固定、删除数据库记录，随后在后台重新发布数据库。
@@ -126,8 +129,16 @@ public partial class IPFSService : IDisposable
         try
         {
             await UnpinAlbumAsync(album, progress);
-            await SQLKit.SQLCx.DeleteAsync(album);
-            AlbumDict.TryRemove(albumName, out _);
+            await dbGate.WaitAsync();
+            try
+            {
+                await SQLKit.SQLCx.DeleteAsync(album);
+                AlbumDict.TryRemove(albumName, out _);
+            }
+            finally
+            {
+                dbGate.Release();
+            }
         }
         catch (Exception e)
         {

@@ -18,6 +18,16 @@ public sealed class LibraryService : IDisposable
     readonly Dictionary<string, IPFSService> services = [];
     readonly HashSet<string> initialized = [];
 
+    //发布队列：Queue + HashSet + lock 保证入队/去重原子，SemaphoreSlim 唤醒单 worker
+    readonly object publishLock = new();
+    readonly Queue<LocalLibrary> publishQueue = new();
+    readonly HashSet<string> queuedPublishIds = new(StringComparer.Ordinal);
+    readonly Dictionary<string, CancellationTokenSource> activePublishCts = new(StringComparer.Ordinal);
+    readonly Dictionary<string, TaskCompletionSource<bool>> activePublishDone = new(StringComparer.Ordinal);
+    readonly SemaphoreSlim publishSignal = new(0);
+    readonly CancellationTokenSource publishCts = new();
+    Task? publishWorker;
+
     static readonly IProgress<string> NullProgress = new NullProgressReporter();
 
     /// <summary>全部本地库，按创建时间升序</summary>
@@ -34,6 +44,9 @@ public sealed class LibraryService : IDisposable
 
     /// <summary>任一库的后台 IPNS 发布完成（成功或失败）时触发</summary>
     public event EventHandler<IpnsPublishedEventArgs>? IpnsPublished;
+
+    /// <summary>删除本地库前触发，供界面层取消该库在途/排队的上传任务并等待结束</summary>
+    public event Func<LocalLibrary, Task>? LibraryDeleting;
 
     public LibraryService()
     {
@@ -64,8 +77,7 @@ public sealed class LibraryService : IDisposable
     {
         if (services.TryGetValue(library.Id, out var service)) return service;
 
-        service = new IPFSService(library);
-        service.IpnsPublished += OnServiceIpnsPublished;
+        service = new IPFSService(library, s => RequestPublish(s.Library));
         services[library.Id] = service;
         return service;
     }
@@ -83,6 +95,151 @@ public sealed class LibraryService : IDisposable
 
     /// <summary>该库是否已完成初始化</summary>
     public bool IsInitialized(LocalLibrary library) => initialized.Contains(library.Id);
+
+    /// <summary>
+    /// 请求把指定库的数据库发布到 IPNS：入队后立即返回，不等待发布完成。
+    /// 同一库已在排队时合并请求；发布进行中的新请求会重新入队，形成一次尾随发布。
+    /// </summary>
+    public void RequestPublish(LocalLibrary library)
+    {
+        bool enqueued;
+        bool persistPending = false;
+        lock (publishLock)
+        {
+            if (!Libraries.Contains(library)) return;
+            enqueued = queuedPublishIds.Add(library.Id);
+            if (enqueued) publishQueue.Enqueue(library);
+            if (!library.PublishPending)
+            {
+                library.PublishPending = true;
+                persistPending = true;
+            }
+        }
+        if (persistPending) AppConfig.SaveLibraries();
+        if (!enqueued) return;
+        EnsurePublishWorker();
+        publishSignal.Release();
+    }
+
+    /// <summary>启动或节点恢复就绪后，把所有持久化标记为待发布的库重新入队</summary>
+    public void RetryPendingPublishes()
+    {
+        foreach (var library in Libraries.ToList())
+        {
+            if (library.PublishPending) RequestPublish(library);
+        }
+    }
+
+    void EnsurePublishWorker()
+    {
+        lock (publishLock)
+        {
+            if (publishWorker is { IsCompleted: false }) return;
+            publishWorker = Task.Run(PumpPublishAsync);
+        }
+    }
+
+    /// <summary>后台发布循环：全局单 worker 按 FIFO 逐个库执行发布</summary>
+    async Task PumpPublishAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                await publishSignal.WaitAsync(publishCts.Token);
+                LocalLibrary? library;
+                CancellationTokenSource cts;
+                TaskCompletionSource<bool> done;
+                lock (publishLock)
+                {
+                    if (!publishQueue.TryDequeue(out library)) continue;
+                    queuedPublishIds.Remove(library.Id);
+                    if (!Libraries.Contains(library))
+                    {
+                        library.PublishPending = false;
+                        continue;
+                    }
+                    library.IsPublishing = true;
+                    cts = CancellationTokenSource.CreateLinkedTokenSource(publishCts.Token);
+                    activePublishCts[library.Id] = cts;
+                    done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    activePublishDone[library.Id] = done;
+                }
+
+                bool success = false;
+                bool canceled = false;
+                IpnsPublishResult result;
+                try
+                {
+                    var service = GetService(library);
+                    result = await service.PublishOnceAsync(cts.Token);
+                    success = true;
+                }
+                catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                {
+                    canceled = true;
+                    result = new IpnsPublishResult(null, null, library.PublishKeyName, library.Id, library.Name);
+                }
+                catch (Exception e)
+                {
+                    AppLog.Error(e, "后台发布 IPNS 失败");
+                    result = new IpnsPublishResult(null, e, library.PublishKeyName, library.Id, library.Name);
+                }
+
+                bool persistState = false;
+                lock (publishLock)
+                {
+                    activePublishCts.Remove(library.Id);
+                    activePublishDone.Remove(library.Id);
+                    library.IsPublishing = false;
+                    if (success && !queuedPublishIds.Contains(library.Id) && Libraries.Contains(library))
+                    {
+                        //发布期间没有新的变更排队，才清除待发布标记；否则保留给尾随发布
+                        library.PublishPending = false;
+                        persistState = true;
+                    }
+                }
+                cts.Dispose();
+                done.TrySetResult(true);
+                if (persistState) AppConfig.SaveLibraryPublishState(library);
+                if (!canceled)
+                    IpnsPublished?.Invoke(this, new IpnsPublishedEventArgs(result));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            //程序退出时结束循环
+        }
+    }
+
+    /// <summary>删除本地库前：移除其排队发布请求，取消在途发布并等待结束</summary>
+    async Task CancelPendingPublishAsync(LocalLibrary library)
+    {
+        Task? waitTask = null;
+        lock (publishLock)
+        {
+            if (queuedPublishIds.Remove(library.Id))
+            {
+                var remaining = publishQueue.Where(item => !string.Equals(item.Id, library.Id, StringComparison.Ordinal)).ToList();
+                publishQueue.Clear();
+                foreach (var item in remaining) publishQueue.Enqueue(item);
+            }
+            if (activePublishDone.TryGetValue(library.Id, out var done)) waitTask = done.Task;
+            if (activePublishCts.TryGetValue(library.Id, out var cts)) cts.Cancel();
+            if (library.PublishPending) library.PublishPending = false;
+        }
+        if (waitTask != null)
+        {
+            try
+            {
+                await waitTask;
+            }
+            catch (Exception e)
+            {
+                AppLog.Error(e, $"等待本地库[{library.Name}]在途发布结束失败");
+            }
+        }
+    }
 
     /// <summary>切换激活库（只改配置，不负责初始化）</summary>
     public void SetActiveLibrary(LocalLibrary library)
@@ -244,9 +401,25 @@ public sealed class LibraryService : IDisposable
             }
         }
 
+        //删除前先停止该库的发布与上传，避免 worker 继续操作即将被删除的目录
+        await CancelPendingPublishAsync(library);
+        if (LibraryDeleting != null)
+        {
+            foreach (var handler in LibraryDeleting.GetInvocationList().Cast<Func<LocalLibrary, Task>>())
+            {
+                try
+                {
+                    await handler(library);
+                }
+                catch (Exception e)
+                {
+                    AppLog.Error(e, $"删除本地库[{library.Name}]前清理上传任务失败");
+                }
+            }
+        }
+
         if (services.Remove(library.Id, out var service))
         {
-            service.IpnsPublished -= OnServiceIpnsPublished;
             service.Dispose();
             try
             {
@@ -484,16 +657,18 @@ public sealed class LibraryService : IDisposable
         }
     }
 
-    void OnServiceIpnsPublished(object? sender, IpnsPublishResult result) =>
-        IpnsPublished?.Invoke(this, new IpnsPublishedEventArgs(result));
-
     public void Dispose()
     {
-        foreach (var service in services.Values)
+        publishCts.Cancel();
+        lock (publishLock)
         {
-            service.IpnsPublished -= OnServiceIpnsPublished;
-            service.Dispose();
+            publishQueue.Clear();
+            queuedPublishIds.Clear();
+            activePublishCts.Clear();
+            activePublishDone.Clear();
         }
+        foreach (var service in services.Values)
+            service.Dispose();
         services.Clear();
         initialized.Clear();
     }

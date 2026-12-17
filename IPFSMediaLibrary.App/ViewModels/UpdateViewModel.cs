@@ -14,7 +14,7 @@ namespace IPFSMediaLibrary.ViewModels;
 public partial class UpdateViewModel : ObservableObject, IDisposable
 {
     readonly UpdateService update;
-    readonly IpfsNodeService node;
+    readonly IPFSNodeService node;
     readonly IStatusLogService log;
     readonly IDialogService dialogs;
 
@@ -48,7 +48,7 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
 
     public bool HasNotes => !string.IsNullOrWhiteSpace(Notes);
 
-    public UpdateViewModel(PageContext context, UpdateService update, IpfsNodeService node)
+    public UpdateViewModel(PageContext context, UpdateService update, IPFSNodeService node)
     {
         this.update = update;
         this.node = node;
