@@ -44,8 +44,11 @@ public partial class HomeViewModel : PageViewModelBase
     /// <summary>正在进行的缓存操作，未缓存时为 null</summary>
     CancellationTokenSource? cacheCts;
 
-    /// <summary>正在缓存的卡片，用于避免同时缓存多个专辑</summary>
-    AlbumItemViewModel? cacheItem;
+    /// <summary>当前正在缓存/取消缓存的专辑根 CID，未执行时为 null</summary>
+    string? cachingAlbumHash;
+
+    /// <summary>本地 pin 状态版本：缓存/解缓存成功时递增，用于丢弃过期的 pin/ls 快照</summary>
+    int pinnedStateVersion;
 
     /// <summary>防止切换数据源时重复进入</summary>
     bool switchingSource;
@@ -542,8 +545,9 @@ public partial class HomeViewModel : PageViewModelBase
     async Task ToggleCacheAsync(AlbumItemViewModel item)
     {
         if (!item.IsRemoteAlbum) return;
+        var album = item.Album;
 
-        if (item.CacheState == AlbumCacheState.RemoteBusy)
+        if (string.Equals(cachingAlbumHash, album.Hash, StringComparison.Ordinal))
         {
             cacheCts?.Cancel();
             Log.SetStatus("正在取消缓存…");
@@ -551,7 +555,7 @@ public partial class HomeViewModel : PageViewModelBase
         }
 
         //缓存耗时较久，一次只处理一个专辑
-        if (cacheItem != null)
+        if (cachingAlbumHash != null)
         {
             Log.Append("正在缓存其他专辑，请稍候再试。");
             return;
@@ -567,14 +571,15 @@ public partial class HomeViewModel : PageViewModelBase
             IsBusy = true;
             try
             {
-                if (await repository.UncacheAlbumAsync(item.Album, Log.Progress))
+                if (await repository.UncacheAlbumAsync(album, Log.Progress))
                 {
-                    pinnedRoots.Remove(item.Album.Hash);
-                    item.CacheState = AlbumCacheState.RemoteUncached;
+                    pinnedRoots.Remove(album.Hash);
+                    pinnedStateVersion++;
                 }
             }
             finally
             {
+                RefreshCacheStateForAlbum(album.Hash);
                 IsBusy = false;
             }
             return;
@@ -582,25 +587,27 @@ public partial class HomeViewModel : PageViewModelBase
 
         var cts = new CancellationTokenSource();
         cacheCts = cts;
-        cacheItem = item;
-        item.CacheState = AlbumCacheState.RemoteBusy;
+        cachingAlbumHash = album.Hash;
+        RefreshCacheStateForAlbum(album.Hash);
         IsBusy = true;
         try
         {
-            if (await repository.CacheAlbumAsync(item.Album, Log.Progress, cts.Token))
+            if (await repository.CacheAlbumAsync(album, Log.Progress, cts.Token))
             {
-                pinnedRoots.Add(item.Album.Hash);
-                item.CacheState = AlbumCacheState.RemoteCached;
+                pinnedRoots.Add(album.Hash);
+                pinnedStateVersion++;
             }
         }
         finally
         {
-            //取消或失败回到未缓存；成功路径已在上面置为已缓存
-            if (item.CacheState == AlbumCacheState.RemoteBusy)
-                item.CacheState = AlbumCacheState.RemoteUncached;
-            cacheItem = null;
-            cacheCts = null;
+            if (ReferenceEquals(cacheCts, cts))
+            {
+                cacheCts = null;
+                if (string.Equals(cachingAlbumHash, album.Hash, StringComparison.Ordinal))
+                    cachingAlbumHash = null;
+            }
             cts.Dispose();
+            RefreshCacheStateForAlbum(album.Hash);
             IsBusy = false;
         }
     }
@@ -611,28 +618,56 @@ public partial class HomeViewModel : PageViewModelBase
 
     partial void OnActiveSourceChanged(AlbumSource? value) => _ = SwitchSourceAsync(value);
 
+    AlbumCacheState ResolveCacheState(Album album, bool canModify)
+    {
+        if (canModify) return AlbumCacheState.Local;
+        if (string.Equals(cachingAlbumHash, album.Hash, StringComparison.Ordinal))
+            return AlbumCacheState.RemoteBusy;
+        return pinnedRoots.Contains(album.Hash)
+            ? AlbumCacheState.RemoteCached
+            : AlbumCacheState.RemoteUncached;
+    }
+
+    /// <summary>按专辑根 CID 刷新当前列表中的匹配卡片，不依赖缓存开始时的卡片实例</summary>
+    void RefreshCacheStateForAlbum(string albumHash)
+    {
+        foreach (var item in Albums)
+        {
+            if (item.IsRemoteAlbum &&
+                string.Equals(item.Album.Hash, albumHash, StringComparison.Ordinal))
+            {
+                item.ApplyCacheState(ResolveCacheState(item.Album, canModify: false));
+            }
+        }
+    }
+
     /// <summary>同步远程源的递归固定根 CID，并刷新当前卡片的缓存菜单</summary>
     async Task SyncPinnedRootsAsync(int version = -1)
     {
+        var stateVersion = pinnedStateVersion;
+        HashSet<string>? roots = null;
         try
         {
-            var roots = await IPFSHttpAPI.RecursivePinSetAsync();
-            pinnedRoots.Clear();
-            pinnedRoots.UnionWith(roots);
+            roots = await IPFSHttpAPI.RecursivePinSetAsync();
         }
         catch (Exception ex)
         {
             AppLog.Error(ex, "读取缓存状态失败");
-            //查询失败按"全部未缓存"处理，避免误删；缓存仍可执行，失败时由服务写日志
-            pinnedRoots.Clear();
             Log.Append($"读取缓存状态失败：{ex.Message}");
         }
+
+        //查询期间本地已完成 pin/unpin 变更，丢弃过期快照，避免覆盖新状态
+        if (stateVersion != pinnedStateVersion) return;
+
+        //查询失败按"全部未缓存"处理，避免误删；缓存仍可执行，失败时由服务写日志
+        pinnedRoots.Clear();
+        if (roots != null) pinnedRoots.UnionWith(roots);
 
         //切换已过期时不再回写旧列表，避免把新数据源的徽标改错
         if (version >= 0 && version != switchVersion) return;
 
         foreach (var item in Albums)
-            item.SetCached(pinnedRoots.Contains(item.Album.Hash));
+            item.ApplyCacheState(ResolveCacheState(item.Album, item.CanModify));
     }
 
     /// <summary>切换到指定数据源：本地直接读库，远程读已下载的副本</summary>
@@ -760,7 +795,7 @@ public partial class HomeViewModel : PageViewModelBase
             var item = new AlbumItemViewModel(album, OpenAlbum, DownloadAlbumArchiveAsync,
                 DownloadAlbumFolderAsync, CopyAlbumCidAsync,
                 DeleteAlbumAsync, canModify, ToggleCacheAsync);
-            item.SetCached(!canModify && pinnedRoots.Contains(album.Hash));
+            item.ApplyCacheState(ResolveCacheState(album, canModify));
             Albums.Add(item);
         }
 

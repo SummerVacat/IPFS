@@ -111,11 +111,11 @@ public partial class AlbumItemViewModel : ObservableObject, IDisposable
             () => IsRemoteAlbum, AsyncRelayCommandOptions.AllowConcurrentExecutions);
     }
 
-    /// <summary>由首页的递归 pin 集合同步缓存状态；本地专辑与执行中的专辑不参与</summary>
-    public void SetCached(bool cached)
+    /// <summary>由首页按当前状态刷新缓存标识；本地专辑不参与</summary>
+    public void ApplyCacheState(AlbumCacheState state)
     {
-        if (CanModify || CacheState == AlbumCacheState.RemoteBusy) return;
-        CacheState = cached ? AlbumCacheState.RemoteCached : AlbumCacheState.RemoteUncached;
+        if (CanModify) return;
+        CacheState = state;
     }
 
     /// <summary>懒加载封面缩略图，无 Cover 文件时保持占位</summary>
