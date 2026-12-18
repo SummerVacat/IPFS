@@ -71,7 +71,7 @@ public partial class UpdateViewModel : ObservableObject, IDisposable
             : $"最新版本：{update.Latest.Version}";
         StatusText = update.StatusText;
         Notes = update.Latest?.Notes ?? string.Empty;
-        CanApply = update.IsDownloaded && update.Latest != null;
+        CanApply = update.IsUpdateApplicable;
         ApplyUpdateCommand.NotifyCanExecuteChanged();
     }
 

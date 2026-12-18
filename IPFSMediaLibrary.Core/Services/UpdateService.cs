@@ -135,6 +135,20 @@ public sealed class UpdateService
     /// <summary>更新包是否已下载到本地</summary>
     public bool IsDownloaded { get; private set; }
 
+    /// <summary>已下载的更新包是否可应用到当前程序：清单版本必须高于当前版本且包文件仍可用</summary>
+    public bool IsUpdateApplicable
+    {
+        get
+        {
+            if (!IsDownloaded || Latest == null || string.IsNullOrWhiteSpace(PackagePath))
+                return false;
+            if (!TryParseVersion(Latest.Version, out var target)
+                || !TryParseVersion(CurrentVersion, out var current))
+                return false;
+            return target > current && IsPackageReady(Latest);
+        }
+    }
+
     /// <summary>当前固定在本地仓库的 Publish 专辑 CID</summary>
     string? pinnedCid;
 
@@ -398,6 +412,17 @@ public sealed class UpdateService
     {
         if (!IsDownloaded || Latest == null || string.IsNullOrWhiteSpace(PackagePath))
             return new ApplyPreparation(null, null, "更新包尚未下载完成，无法立即更新。");
+        if (!TryParseVersion(Latest.Version, out var targetVersion)
+            || !TryParseVersion(CurrentVersion, out var currentVersion))
+            return new ApplyPreparation(null, null, "更新清单中的版本号无效，无法立即更新。");
+        if (targetVersion <= currentVersion)
+        {
+            IsDownloaded = false;
+            PackagePath = null;
+            RaiseStateChanged();
+            return new ApplyPreparation(null, null,
+                $"当前已是最新版本 {CurrentVersion}，无需重复更新。");
+        }
 
         var manifest = Latest;
         var packagePath = PackagePath;
@@ -594,7 +619,10 @@ public sealed class UpdateService
             DirectoryCid = state.DirectoryCid;
             pinnedCid = state.PinnedCid;
             PackagePath = PackageFilePath(state.Manifest);
-            IsDownloaded = IsPackageReady(state.Manifest);
+            var isNewer = TryParseVersion(state.Manifest.Version, out var target)
+                && TryParseVersion(CurrentVersion, out var current)
+                && target > current;
+            IsDownloaded = isNewer && IsPackageReady(state.Manifest);
             if (!IsDownloaded) PackagePath = null;
         }
         catch (Exception e)
@@ -645,6 +673,8 @@ public sealed class UpdateService
             }
 
             //当前版本已达到或超过目标：更新成功或已手动覆盖
+            IsDownloaded = false;
+            PackagePath = null;
             DeleteDirectories("previous-*");
             DeleteDirectories("staging-*");
             DeleteDirectories("bin-updater-*");

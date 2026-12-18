@@ -51,12 +51,24 @@ internal static class Program
     {
         try { Console.OutputEncoding = Encoding.UTF8; }
         catch { /* 无控制台时忽略 */ }
+        try { Console.Title = "IPFS 媒体库更新程序 - 更新中，请勿关闭窗口……"; }
+        catch { /* 无控制台时忽略 */ }
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            Console.WriteLine("更新进行中，请勿中断……");
+        };
 
         var planPath = args.Length > 0
             ? Path.GetFullPath(args[0])
             : Path.Combine(AppContext.BaseDirectory, "apply-plan.json");
         var updateRoot = Path.GetDirectoryName(planPath) ?? AppContext.BaseDirectory;
         logPath = Path.Combine(updateRoot, "update.log");
+
+        Console.WriteLine("IPFS 媒体库更新程序");
+        Console.WriteLine("更新中，请勿关闭窗口……");
+        Console.WriteLine($"日志文件：{logPath}");
+        Console.WriteLine();
 
         ApplyPlan? plan = null;
         string? previousDir = null;
@@ -93,6 +105,7 @@ internal static class Program
             {
                 if (plan != null)
                 {
+                    Log("正在还原被替换的文件并启动旧版本…");
                     Restore(previousDir, plan);
                     TryDeleteFile(planPath);
                     StartApp(plan);
@@ -102,6 +115,7 @@ internal static class Program
             {
                 Log($"回滚失败：{restoreError}");
             }
+            Thread.Sleep(2000);
             return 1;
         }
     }
@@ -425,17 +439,24 @@ internal static class Program
     /// <summary>写 Update\update.log（无 BOM），失败静默</summary>
     static void Log(string message)
     {
+        var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}";
         try
         {
             var directory = Path.GetDirectoryName(logPath);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            File.AppendAllText(logPath,
-                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}",
-                Utf8NoBom);
+            File.AppendAllText(logPath, line + Environment.NewLine, Utf8NoBom);
         }
         catch
         {
             //日志写入失败不影响更新
+        }
+        try
+        {
+            Console.WriteLine(line);
+        }
+        catch
+        {
+            //无控制台时忽略
         }
     }
 }
