@@ -188,9 +188,9 @@
             </DockPanel>
         </Border>
 
-        <!-- 无文件时的提示文字 -->
+        <!-- 无文件时的提示文字：本地空库或订阅解析中/失败状态 -->
         <TextBlock DockPanel.Dock="Top" IsVisible="{Binding IsEmpty}"
-                   Text="暂无专辑，点击「上传专辑」添加第一个专辑。"
+                   Text="{Binding EmptyMessage}" TextWrapping="Wrap"
                    Margin="4,24" Opacity="0.7" />
 
         <!-- 文件网格与列表 -->

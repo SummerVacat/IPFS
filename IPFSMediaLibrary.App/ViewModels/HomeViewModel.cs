@@ -70,6 +70,10 @@ public partial class HomeViewModel : PageViewModelBase
     /// <summary>列表为空时显示提示文案</summary>
     public bool IsEmpty => Albums.Count == 0;
 
+    /// <summary>列表为空时的具体提示（本地空库、订阅解析中或解析失败）</summary>
+    [ObservableProperty]
+    private string emptyMessage = "暂无专辑，点击「上传专辑」添加第一个专辑。";
+
     /// <summary>是否正在上传（顶栏据此显示取消按钮）</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CancelUploadCommand))]
@@ -616,7 +620,12 @@ public partial class HomeViewModel : PageViewModelBase
 
     #region 数据源与缓存同步
 
-    partial void OnActiveSourceChanged(AlbumSource? value) => _ = SwitchSourceAsync(value);
+    partial void OnActiveSourceChanged(AlbumSource? value)
+    {
+        //静默替换选中项（初始化、左栏重建）不触发实际数据加载
+        if (switchingSource) return;
+        _ = SwitchSourceAsync(value);
+    }
 
     AlbumCacheState ResolveCacheState(Album album, bool canModify)
     {
@@ -702,17 +711,19 @@ public partial class HomeViewModel : PageViewModelBase
             var sub = source.Subscription!;
             Log.SetStatus($"切换数据源：{sub.Name}");
 
-            //待解析或解析失败的订阅：说明状态，避免误以为没有执行
+            //待解析或解析失败的订阅：停留在当前条目并显示状态，不切回本地库
             if (sub.Status == IpnsSubscription.StatusResolving)
             {
+                ShowEmptyState($"订阅「{sub.Name}」正在解析，请稍候…");
                 Log.Append($"订阅「{sub.Name}」正在解析，请稍候…");
-                RevertToLocal();
+                Log.SetStatus($"订阅「{sub.Name}」正在解析…");
                 return;
             }
             if (sub.Status == IpnsSubscription.StatusResolveFailed)
             {
+                ShowEmptyState(BuildResolveFailedMessage(sub));
                 Log.Append($"订阅「{sub.Name}」尚未解析成功，请在设置页点“更新”重试。");
-                RevertToLocal();
+                Log.SetStatus($"订阅「{sub.Name}」解析失败");
                 return;
             }
 
@@ -721,14 +732,16 @@ public partial class HomeViewModel : PageViewModelBase
             {
                 if (sub.IsSnapshot)
                 {
+                    ShowEmptyState($"快照「{sub.Name}」尚未下载，请在设置页取消后重新订阅该 CID。");
                     Log.Append($"快照「{sub.Name}」尚未下载，请在设置页取消后重新订阅该 CID。");
-                    RevertToLocal();
+                    Log.SetStatus($"快照「{sub.Name}」尚未下载");
                     return;
                 }
 
-                //不在切换流程里等待网络：先退回本地，后台下载完成后再允许切换
-                Log.Append($"订阅「{sub.Name}」尚未下载，正在后台获取，完成后可再次切换查看。");
-                RevertToLocal();
+                //不在切换流程里等待网络：停留在订阅条目，后台下载完成后自动加载
+                ShowEmptyState($"订阅「{sub.Name}」尚未下载，正在后台获取，完成后将自动显示。");
+                Log.Append($"订阅「{sub.Name}」尚未下载，正在后台获取，完成后将自动显示。");
+                Log.SetStatus($"订阅「{sub.Name}」正在后台获取");
                 _ = UpdateInBackgroundAsync(sub);
                 return;
             }
@@ -744,7 +757,15 @@ public partial class HomeViewModel : PageViewModelBase
             if (version != switchVersion) return;
             AppLog.Error(ex, "切换数据源失败");
             Log.Append($"切换数据源失败：{ex.Message}");
-            RevertToLocal();
+            if (source?.Subscription is { } failedSub)
+            {
+                ShowEmptyState($"订阅「{failedSub.Name}」加载失败：{ex.Message}\n可在设置页更新重试。");
+                Log.SetStatus($"订阅「{failedSub.Name}」加载失败");
+            }
+            else
+            {
+                RevertToLocal();
+            }
         }
         finally
         {
@@ -758,18 +779,47 @@ public partial class HomeViewModel : PageViewModelBase
     {
         var (ok, _) = await subscriptions.UpdateAsync(sub, Log.Progress);
         if (ok)
-            Log.Append($"订阅「{sub.Name}」已在后台下载完成，可切换查看。");
+            Log.Append($"订阅「{sub.Name}」已在后台下载完成，正在加载…");
     }
 
     /// <summary>远程数据不可用时退回当前激活的本地库</summary>
     void RevertToLocal()
     {
-        var previous = switchingSource;
-        switchingSource = true;
-        ActiveSource = FindLibrarySource(libraries.ActiveLibrary) ?? Sources.FirstOrDefault();
-        switchingSource = previous;
+        var target = FindLibrarySource(libraries.ActiveLibrary) ?? Sources.FirstOrDefault();
+        if (target == null) return;
+        SetActiveSourceSilently(target);
         RefreshAlbums();
         Log.SetStatus("已切回本地库");
+    }
+
+    static string BuildResolveFailedMessage(IpnsSubscription sub)
+    {
+        var reason = string.IsNullOrWhiteSpace(sub.LastMessage) ? "未知原因" : sub.LastMessage;
+        return $"订阅「{sub.Name}」解析失败：{reason}\n可在设置页点“更新”重试。";
+    }
+
+    /// <summary>清空当前专辑列表并显示指定空状态提示</summary>
+    void ShowEmptyState(string message)
+    {
+        ShowAlbums([], canModify: false);
+        EmptyMessage = message;
+    }
+
+    /// <summary>静默替换当前选中数据源：不触发异步加载，只更新绑定</summary>
+    void SetActiveSourceSilently(AlbumSource? source)
+    {
+        var previous = switchingSource;
+        switchingSource = true;
+        try
+        {
+            //Sources 重建后先置空再赋新实例，确保 ListBox 选中项指向集合内的对象
+            ActiveSource = null;
+            ActiveSource = source;
+        }
+        finally
+        {
+            switchingSource = previous;
+        }
     }
 
     #endregion
@@ -789,6 +839,10 @@ public partial class HomeViewModel : PageViewModelBase
         foreach (var item in Albums)
             item.Dispose();
         Albums.Clear();
+
+        EmptyMessage = canModify
+            ? "暂无专辑，点击「上传专辑」添加第一个专辑。"
+            : "该订阅暂无专辑。";
 
         foreach (var album in albums.OrderBy(album => album.Name))
         {
@@ -895,28 +949,21 @@ public partial class HomeViewModel : PageViewModelBase
         if (activeChanged)
             target = FindLibrarySource(libraries.ActiveLibrary) ?? target;
         target ??= FindLibrarySource(libraries.ActiveLibrary) ?? Sources.FirstOrDefault();
-        if (target == null) return;
-
-        if (!IsSameIdentity(previous, target))
+        if (target == null)
         {
-            //构造期只静默落选中项，真正的加载由 InitializeAsync 负责
-            if (previous == null)
-            {
-                switchingSource = true;
-                ActiveSource = target;
-                switchingSource = false;
-            }
-            else
-            {
-                ActiveSource = target;
-            }
+            SetActiveSourceSilently(null);
             return;
         }
 
-        //仅显示名变化（仍是同一库或同一订阅）时静默替换选中项，避免重新加载专辑列表
-        switchingSource = true;
+        //构造期或同一数据源（仅显示名变化）时静默替换选中项，避免重新加载专辑列表
+        if (previous == null || (!activeChanged && IsSameIdentity(previous, target)))
+        {
+            SetActiveSourceSilently(target);
+            return;
+        }
+
+        //数据源被删除或激活库变化：正常触发切换
         ActiveSource = target;
-        switchingSource = false;
     }
 
     /// <summary>找到某个本地库对应的左栏条目</summary>
@@ -954,18 +1001,48 @@ public partial class HomeViewModel : PageViewModelBase
         }
     }
 
-    /// <summary>别名改名后重建左栏，使显示名立即更新</summary>
+    /// <summary>订阅显示名或解析状态变化时同步左栏与当前空状态</summary>
     void OnSubscriptionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(IpnsSubscription.Name))
-            RebuildSources();
+        {
+            Dispatcher.UIThread.Post(RebuildSources);
+            return;
+        }
+
+        if ((e.PropertyName is nameof(IpnsSubscription.Status) or nameof(IpnsSubscription.LastMessage))
+            && sender is IpnsSubscription sub)
+        {
+            Dispatcher.UIThread.Post(() => OnSubscriptionStatusChanged(sub));
+        }
+    }
+
+    void OnSubscriptionStatusChanged(IpnsSubscription sub)
+    {
+        if (disposed) return;
+        if (ActiveSource?.Subscription is not { } active || !IsSameSource(active, sub)) return;
+
+        if (sub.Status == IpnsSubscription.StatusResolving)
+        {
+            ShowEmptyState($"订阅「{sub.Name}」正在解析，请稍候…");
+            Log.SetStatus($"订阅「{sub.Name}」正在解析…");
+        }
+        else if (sub.Status == IpnsSubscription.StatusResolveFailed)
+        {
+            ShowEmptyState(BuildResolveFailedMessage(sub));
+            Log.SetStatus($"订阅「{sub.Name}」解析失败");
+        }
     }
 
     /// <summary>订阅更新/回滚后：正在显示该订阅时重载列表</summary>
     void OnSubscriptionVersionChanged(object? sender, IpnsSubscription sub)
     {
-        if (ActiveSource?.Subscription is not { } active || !IsSameSource(active, sub)) return;
-        _ = ReloadRemoteAsync(sub);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (disposed) return;
+            if (ActiveSource?.Subscription is not { } active || !IsSameSource(active, sub)) return;
+            _ = ReloadRemoteAsync(sub);
+        });
     }
 
     async Task ReloadRemoteAsync(IpnsSubscription sub)

@@ -1,4 +1,5 @@
-﻿using System.ComponentModel;
+﻿using System.Buffers;
+using System.ComponentModel;
 using System.Formats.Tar;
 using System.Net;
 using System.Text;
@@ -12,9 +13,12 @@ public class IPFSHttpAPI
 {
     public static readonly HttpClient HttpApi = new();
 
+    /// <summary>上传专用客户端：不设置总超时，由调用方 CancellationToken 控制取消</summary>
+    static readonly HttpClient UploadApi = new() { Timeout = Timeout.InfiniteTimeSpan };
+
     static IPFSHttpAPI()
     {
-        HttpApi.Timeout = TimeSpan.FromSeconds(DefaultTimeoutSeconds);
+        Configure();
     }
 
     /// <summary>默认请求超时（秒）</summary>
@@ -83,10 +87,11 @@ public class IPFSHttpAPI
         return await response.Content.ReadAsStringAsync(token);
     }
 
-    public static void AddStreamContent(FileData fileData, MultipartFormDataContent content, IProgress<string>? progress = null)
+    public static void AddStreamContent(FileData fileData, MultipartFormDataContent content,
+        IProgress<string>? progress = null, UploadProgressState? state = null)
     {
         //文件流在序列化时才打开、写完即关闭，避免一次性持有整包文件句柄
-        var progressContent = new ProgressFileContent(fileData, progress);
+        var progressContent = new ProgressFileContent(fileData, progress, state);
         //progressContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         content.Add(progressContent, "file", fileData.Name);
     }
@@ -166,23 +171,31 @@ public class IPFSHttpAPI
         #region 上传参数
         options ??= new AddFileOptions();
         if (typeof(T) == typeof(FolderData)) options.Wrap = true;
+        //上传进度由客户端本地计算，关闭 kubo 响应进度流，避免响应缓冲区背压阻塞请求体发送
+        options.Progress = false;
         var opts = options.GetOptionsList();
         Uri command = BuildCommand("add", null, [.. opts]);
         #endregion
+        var state = new UploadProgressState();
         using var content = new MultipartFormDataContent();
         if (data is FileData fileData)
         {
-            AddStreamContent(fileData, content, progress);
+            AddStreamContent(fileData, content, progress, state);
         }
         else if (data is FolderData folderData)
         {
             foreach (var file in folderData.Files)
-                AddStreamContent(file, content, progress);
+                AddStreamContent(file, content, progress, state);
         }
         try
         {
-            using var response = await HttpApi.PostAsync(command, content, token);
-            response.EnsureSuccessStatusCode();
+            using var response = await UploadApi.PostAsync(command, content, token);
+            if (!response.IsSuccessStatusCode)
+            {
+                string body = await response.Content.ReadAsStringAsync(token);
+                throw new HttpRequestException(
+                    $"IPFS上传失败 {(int)response.StatusCode} {response.ReasonPhrase}：{body}");
+            }
             await using var responseStream = await response.Content.ReadAsStreamAsync(token);
             return await ReadStreamAsync<T>(responseStream, progress, token);
         }
@@ -193,7 +206,10 @@ public class IPFSHttpAPI
         }
         catch (Exception ex)
         {
-            AppLog.Error(ex, "上传请求失败");
+            var context = state.CurrentFile == null
+                ? "尚未开始发送文件"
+                : $"当前文件：{state.CurrentFile}，已发送：{state.BytesSent}/{state.CurrentFileSize}";
+            AppLog.Error(ex, $"上传请求失败（{context}）");
             throw new Exception("上传失败，请检查IPFS节点是否启动或网络连接是否正常！", ex);
         }
     }
@@ -924,24 +940,53 @@ public class IPFSHttpAPI
 /// 上传表单中的单个文件：序列化时才打开本地文件流，写完立即关闭。
 /// 这样构造上传请求时不会一次性持有整包文件的句柄。
 /// </summary>
-public class ProgressFileContent(FileData fileData, IProgress<string>? progress) : HttpContent
+public class ProgressFileContent(FileData fileData, IProgress<string>? progress, UploadProgressState? state = null) : HttpContent
 {
+    const int BufferSize = 256 * 1024;
+
     private readonly FileData _fileData = fileData;
     private readonly IProgress<string>? _progress = progress;
+    private readonly UploadProgressState? _state = state;
 
     protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token)
     {
         //按需打开：只有轮到该文件发送时才占用句柄，发送结束由 await using 关闭
         await using var source = new FileStream(_fileData.FilePath!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        var buffer = new byte[81920];
-        int read;
-        while ((read = await source.ReadAsync(buffer, token)) > 0)
-        {
-            await stream.WriteAsync(buffer.AsMemory(0, read), token);
-            await stream.FlushAsync(token); // 确保数据及时发送
+        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        var bufferMemory = buffer.AsMemory(0, BufferSize);
 
-            _fileData.CurrentSize = read;
-            _progress?.Report($"Name:{_fileData.Name} Progress:{_fileData.Progress}");
+        try
+        {
+            var lastReport = DateTime.MinValue;
+            var lastPercent = -1;
+            int read;
+
+            while ((read = await source.ReadAsync(bufferMemory, token)) > 0)
+            {
+                await stream.WriteAsync(bufferMemory[..read], token);
+                //await stream.FlushAsync(token);
+                _fileData.CurrentSize = read;
+                _state?.Update(_fileData, _fileData.CurrentSize ?? 0);
+
+                var percent = _fileData.Size > 0
+                    ? (int)((_fileData.CurrentSize ?? 0) * 100 / _fileData.Size)
+                    : -1;
+                var now = DateTime.UtcNow;
+                if (percent != lastPercent || now - lastReport >= TimeSpan.FromMilliseconds(200))
+                {
+                    _progress?.Report($"Name:{_fileData.Name} Progress:{_fileData.Progress}");
+                    lastPercent = percent;
+                    lastReport = now;
+                }
+            }
+
+            var finalPercent = _fileData.Size > 0 ? 100 : -1;
+            if (finalPercent != lastPercent)
+                _progress?.Report($"Name:{_fileData.Name} Progress:{_fileData.Progress}");
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -953,6 +998,23 @@ public class ProgressFileContent(FileData fileData, IProgress<string>? progress)
         // 返回 false 让 HttpClient 使用 chunked transfer encoding（分块上传）
         length = -1;
         return false;
+    }
+}
+
+/// <summary>上传过程中供异常日志读取的当前文件与已发送字节状态</summary>
+public sealed class UploadProgressState
+{
+    public string? CurrentFile { get; private set; }
+
+    public long BytesSent { get; private set; }
+
+    public long CurrentFileSize { get; private set; }
+
+    internal void Update(FileData file, long bytesSent)
+    {
+        CurrentFile = file.Name;
+        BytesSent = bytesSent;
+        CurrentFileSize = file.Size;
     }
 }
 
