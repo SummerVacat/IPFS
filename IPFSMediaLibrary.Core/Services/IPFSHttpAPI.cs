@@ -209,8 +209,8 @@ public class IPFSHttpAPI
             var context = state.CurrentFile == null
                 ? "尚未开始发送文件"
                 : $"当前文件：{state.CurrentFile}，已发送：{state.BytesSent}/{state.CurrentFileSize}";
-            AppLog.Error(ex, $"上传请求失败（{context}）");
-            throw new Exception("上传失败，请检查IPFS节点是否启动或网络连接是否正常！", ex);
+            throw new Exception("上传失败，请检查IPFS节点是否启动或网络连接是否正常！",
+                new Exception($"上传请求失败（{context}）", ex));
         }
     }
     /// <summary>
@@ -670,7 +670,7 @@ public class IPFSHttpAPI
                 //新CID在上传(add)时已被递归pin，kubo会拒绝pin/update；此时仅需释放旧CID
                 try
                 {
-                    await PinRemoveAsync(oldCid, token);
+                    await TryUnpinAsync(oldCid, token);
                 }
                 catch (HttpRequestException inner)
                 {
@@ -745,6 +745,21 @@ public class IPFSHttpAPI
     {
         Uri command = BuildCommand("pin/rm", cid, "recursive=true");
         return await PinAsync(command, token);
+    }
+    /// <summary>
+    /// 尝试解除 CID 的直接固定：成功返回 true；未固定或仅被间接固定返回 false；其他异常继续抛出。
+    /// </summary>
+    public static async Task<bool> TryUnpinAsync(string cid, CancellationToken token = default)
+    {
+        try
+        {
+            await PinRemoveAsync(cid, token);
+            return true;
+        }
+        catch (HttpRequestException e) when (e.Message.Contains("not pinned", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
     }
     /// <summary>
     /// 固定文件

@@ -1445,10 +1445,12 @@ public partial class NodeViewModel : PageViewModelBase
 
         try
         {
-            await IPFSHttpAPI.PinRemoveAsync(item.Cid);
+            var removed = await IPFSHttpAPI.TryUnpinAsync(item.Cid);
             OrphanPins.Remove(item);
             HasOrphanPins = OrphanPins.Count > 0;
-            ShareStatusMessage = "已解除固定，可在清理仓库后释放空间。";
+            ShareStatusMessage = removed
+                ? "已解除固定，可在清理仓库后释放空间。"
+                : "该固定项已不存在，已从列表移除。";
         }
         catch (Exception e)
         {

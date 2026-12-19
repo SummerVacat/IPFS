@@ -78,9 +78,9 @@ public static class AutoStartService
                 "/d", expected, "/f"
             ], 5000);
             if (writeCode == 0)
-                AppLog.Write("登录自启路径已更新为当前程序位置。");
+                AppLog.Notify("登录自启路径已更新为当前程序位置。");
             else
-                AppLog.Write($"登录自启路径更新失败（reg.exe 返回 {writeCode}）。");
+                AppLog.Notify($"登录自启路径更新失败（reg.exe 返回 {writeCode}）。");
         }
         catch (Exception e)
         {

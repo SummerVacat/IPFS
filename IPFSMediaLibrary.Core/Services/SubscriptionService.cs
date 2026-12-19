@@ -391,7 +391,7 @@ public sealed class SubscriptionService : IDisposable
             }
             catch (HttpRequestException e) when (e.Message.Contains("not pinned", StringComparison.OrdinalIgnoreCase))
             {
-                AppLog.Error(e, "查询固定状态失败");
+                //未固定属于正常状态，不视为错误
                 continue;
             }
             catch (Exception e)

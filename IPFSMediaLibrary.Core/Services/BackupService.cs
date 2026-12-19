@@ -92,7 +92,7 @@ public sealed class BackupService
             var files = CollectFiles(includeLogs);
             if (files.Count == 0)
             {
-                AppLog.Write("创建备份失败：没有可备份的数据文件。");
+                AppLog.Notify("创建备份失败：没有可备份的数据文件。");
                 return null;
             }
 
@@ -130,7 +130,7 @@ public sealed class BackupService
 
                 if (manifest.Files.Count == 0)
                 {
-                    AppLog.Write("创建备份失败：数据文件均不在程序目录内，已放弃。");
+                    AppLog.Notify("创建备份失败：数据文件均不在程序目录内，已放弃。");
                     return null;
                 }
 
@@ -146,7 +146,7 @@ public sealed class BackupService
             lock (stateGate) lastSnapshotAt = DateTimeOffset.Now;
             Prune();
             latest = ReadLatest();
-            AppLog.Write($"已创建备份[{name}]（{manifest.Files.Count} 个文件，{reason}）。");
+            AppLog.Notify($"已创建备份[{name}]（{manifest.Files.Count} 个文件，{reason}）。");
             return target;
         }
         catch (Exception e)

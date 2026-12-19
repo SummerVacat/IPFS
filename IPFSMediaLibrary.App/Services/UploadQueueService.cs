@@ -229,7 +229,7 @@ public sealed class UploadQueueService : IDisposable
                 catch (Exception e)
                 {
                     error = e;
-                    AppLog.Error(e, $"上传专辑[{request.AlbumName}]失败");
+                    AppLog.Error(e, $"上传专辑[{request.AlbumName}]失败", isDetail: true);
                 }
                 finally
                 {

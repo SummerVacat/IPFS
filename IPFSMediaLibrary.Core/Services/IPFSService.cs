@@ -98,7 +98,6 @@ public partial class IPFSService : IDisposable
         var result = await IPFSHttpAPI.UploadFolderAsync(path, progress: progress, token: token);
         progress?.Report($"上传[{albumName}]成功");
         Album album = new(albumName, result);
-        AlbumDict.AddOrUpdate(album.Name, album, (key, oldValue) => album);
         await dbGate.WaitAsync(token);
         try
         {
@@ -108,6 +107,7 @@ public partial class IPFSService : IDisposable
         {
             dbGate.Release();
         }
+        AlbumDict.AddOrUpdate(album.Name, album, (key, oldValue) => album);
         RequestPublish();//只入队发布，不等待发布完成
         progress?.Report($"上传[{albumName}]完成，数据库已加入后台发布队列。");
     }
@@ -159,22 +159,9 @@ public partial class IPFSService : IDisposable
     async Task UnpinAlbumAsync(Album album, IProgress<string>? progress)
     {
         progress?.Report($"正在解除[{album.Name}]的固定…");
-        await UnpinAsync(album.Hash);
+        await IPFSHttpAPI.TryUnpinAsync(album.Hash);
         foreach (var file in album.Files)
-            await UnpinAsync(file.Cid);
-    }
-
-    /// <summary>取消单个 CID 的固定；节点回复"未固定/间接固定"说明已被父节点覆盖，属于正常情况</summary>
-    static async Task UnpinAsync(string cid)
-    {
-        try
-        {
-            await IPFSHttpAPI.PinRemoveAsync(cid);
-        }
-        catch (HttpRequestException e) when (e.Message.Contains("not pinned", StringComparison.OrdinalIgnoreCase))
-        {
-
-        }
+            await IPFSHttpAPI.TryUnpinAsync(file.Cid);
     }
 }
 
@@ -260,7 +247,7 @@ public class Album : FolderData, ISQLData
         {
             //新旧根 CID 相同说明内容未变化：此时新根就是旧根，解除固定会连同刚固定的同一根一起删掉
             if (data.Hash != Hash)
-                await IPFSHttpAPI.PinRemoveAsync(data.Hash);//删除旧的IPFS网络数据
+                await IPFSHttpAPI.TryUnpinAsync(data.Hash);//删除旧的IPFS网络数据
             data.Hash = Hash;
             data.FilesJson = FilesJson;
             await sqlite.SQLCx.UpdateAsync(data);

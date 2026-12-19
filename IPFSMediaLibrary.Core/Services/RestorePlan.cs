@@ -207,7 +207,7 @@ public sealed class RestorePlan
                 string.IsNullOrWhiteSpace(pending.TmpFolder) ||
                 !Directory.Exists(pending.TmpFolder))
             {
-                AppLog.Write("待恢复备份的临时目录不存在，已取消本次恢复。");
+                AppLog.Notify("待恢复备份的临时目录不存在，已取消本次恢复。");
                 TryDeleteFile(pendingPath);
                 return;
             }
@@ -228,7 +228,7 @@ public sealed class RestorePlan
                 File.Copy(file, destination, overwrite: true);
             }
 
-            AppLog.Write($"已从备份[{Path.GetFileName(pending.SourceZip ?? string.Empty)}]恢复数据。");
+            AppLog.Notify($"已从备份[{Path.GetFileName(pending.SourceZip ?? string.Empty)}]恢复数据。");
             TryDeleteDirectory(pending.TmpFolder);
             TryDeleteFile(pendingPath);
         }

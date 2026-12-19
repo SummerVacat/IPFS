@@ -18,10 +18,15 @@ internal static class Program
     {
         //后台线程未处理异常与未观察任务异常统一记录，避免静默崩溃
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-            AppLog.Write($"未处理异常：{(e.ExceptionObject as Exception)?.Message ?? e.ExceptionObject?.ToString()}");
+        {
+            if (e.ExceptionObject is Exception ex)
+                AppLog.NotifyError(ex, "未处理异常");
+            else
+                AppLog.Notify($"未处理异常：{e.ExceptionObject}");
+        };
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
-            AppLog.Write($"未观察的任务异常：{e.Exception}");
+            AppLog.NotifyError(e.Exception, "未观察的任务异常");
             e.SetObserved();
         };
 

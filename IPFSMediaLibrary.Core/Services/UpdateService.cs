@@ -577,12 +577,12 @@ public sealed class UpdateService
         }
     }
 
-    /// <summary>解除上一版更新源专辑的固定；旧内容只用于下载，失败不阻断更新</summary>
+    /// <summary>解除上一版更新源专辑的固定；旧内容只用于下载，旧固定不存在或失败不阻断更新</summary>
     async Task TryUnpinAlbumAsync(string cid)
     {
         try
         {
-            await IPFSHttpAPI.PinRemoveAsync(cid);
+            await IPFSHttpAPI.TryUnpinAsync(cid);
         }
         catch (Exception e)
         {
@@ -778,7 +778,7 @@ public sealed class UpdateService
         StatusText = message;
         lastHasUpdate = false;
         LastCheckSucceeded = false;
-        if (!quiet) AppLog.Write(message);
+        if (!quiet) AppLog.Notify(message);
         return new UpdateCheckResult(Latest, false, false, message);
     }
 

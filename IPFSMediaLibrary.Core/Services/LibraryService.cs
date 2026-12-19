@@ -387,11 +387,7 @@ public sealed class LibraryService : IDisposable
                 try
                 {
                     progress?.Report($"正在解除发布目录[{root}]的固定…");
-                    await IPFSHttpAPI.PinRemoveAsync(root);
-                }
-                catch (HttpRequestException e) when (e.Message.Contains("not pinned", StringComparison.OrdinalIgnoreCase))
-                {
-                    //已经不在仓库中，视为解除成功
+                    await IPFSHttpAPI.TryUnpinAsync(root);
                 }
                 catch (Exception e)
                 {

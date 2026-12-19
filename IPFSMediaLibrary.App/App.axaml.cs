@@ -26,7 +26,7 @@ public partial class App : Application
         //UI 线程未处理异常写入日志并保持运行（与旧版 WinForms 的 ThreadException 行为一致）
         Dispatcher.UIThread.UnhandledException += (_, e) =>
         {
-            AppLog.Write($"UI 线程未处理异常：{e.Exception}");
+            AppLog.NotifyError(e.Exception, "UI 线程未处理异常");
             e.Handled = true;
         };
 

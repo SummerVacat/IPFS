@@ -223,7 +223,7 @@ public sealed class NodeBackupService
                 .ToList();
 
             File.WriteAllText(Path.Combine(folder, ManifestFileName), JsonSerializer.Serialize(manifest, jsonOptions));
-            AppLog.Write($"已备份 {keyFiles.Count} 个 IPNS 密钥到 {folder}。");
+            AppLog.Notify($"已备份 {keyFiles.Count} 个 IPNS 密钥到 {folder}。");
             return null;
         }
         catch (Exception e)
@@ -282,7 +282,7 @@ public sealed class NodeBackupService
                 CopyOverwrite(file, Path.Combine(keystore, name));
             }
 
-            AppLog.Write($"已导入 {keyFiles.Count} 个 IPNS 密钥到仓库 {repository}。");
+            AppLog.Notify($"已导入 {keyFiles.Count} 个 IPNS 密钥到仓库 {repository}。");
             //导入后同步刷新 Keys 备份，保持备份与当前仓库一致
             await BackupAllCoreAsync(token);
             return null;

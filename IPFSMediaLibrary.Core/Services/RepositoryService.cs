@@ -60,14 +60,13 @@ public sealed class RepositoryService(LibraryService libraries)
         try
         {
             await repoGate.WaitAsync();
-            await IPFSHttpAPI.PinRemoveAsync(album.Hash);
+            if (!await IPFSHttpAPI.TryUnpinAsync(album.Hash))
+            {
+                progress?.Report($"[{album.Name}]当前未缓存.");
+                return false;
+            }
             progress?.Report($"已解除[{album.Name}]的缓存固定，本机不再提供该专辑内容；磁盘空间将在设置页清理仓库时释放。");
             return true;
-        }
-        catch (HttpRequestException e) when (e.Message.Contains("not pinned", StringComparison.OrdinalIgnoreCase))
-        {
-            progress?.Report($"[{album.Name}]当前未缓存.");
-            return false;
         }
         catch (Exception e)
         {

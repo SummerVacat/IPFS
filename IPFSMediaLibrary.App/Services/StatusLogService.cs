@@ -32,23 +32,21 @@ public sealed partial class StatusLogService : ObservableObject, IStatusLogServi
     public StatusLogService(Action<Action>? dispatch = null)
     {
         this.dispatch = dispatch;
-        //在创建时所在线程（UI 线程）捕获同步上下文，进度回调因此自动封送回界面
-        Progress = new ThrottledProgress<string>(new Progress<string>(Append));
+        //进度去重后直接调用 Append，Append 内部统一通过 Dispatch 调度到 UI 线程
+        Progress = new ThrottledProgress<string>(Append);
     }
 
     /// <summary>只改状态栏，不写日志</summary>
-    public void SetStatus(string message) => Dispatch(() => Status = message);
+    public void SetStatus(string message)
+        => Dispatch(() => Status = message);
 
     /// <summary>追加一条日志，同时把状态栏更新为该消息</summary>
     public void Append(string message)
     {
-        //时间与格式在调用线程确定，集合只在 UI 线程改动
-        var line = $"[{DateTimeOffset.Now:HH:mm:ss}] {message}";
+        var line = FormatLine(message);
         Dispatch(() =>
         {
-            LogEntries.Add(line);
-            if (LogEntries.Count > MaxEntries)
-                LogEntries.RemoveAt(0);
+            AddEntry(line);
             Status = message;
         });
     }
@@ -56,18 +54,27 @@ public sealed partial class StatusLogService : ObservableObject, IStatusLogServi
     /// <summary>仅追加日志行，不改状态栏</summary>
     public void AppendLog(string message)
     {
-        var line = $"[{DateTimeOffset.Now:HH:mm:ss}] {message}";
-        Dispatch(() =>
-        {
-            LogEntries.Add(line);
-            if (LogEntries.Count > MaxEntries)
-                LogEntries.RemoveAt(0);
-        });
+        var line = FormatLine(message);
+        Dispatch(() => AddEntry(line));
     }
 
     void Dispatch(Action action)
     {
-        if (dispatch is null) action();
-        else dispatch(action);
+        if (dispatch is null)
+        {
+            action();
+            return;
+        }
+        dispatch(action);
     }
+
+    void AddEntry(string line)
+    {
+        LogEntries.Add(line);
+        if (LogEntries.Count > MaxEntries)
+            LogEntries.RemoveAt(0);
+    }
+
+    static string FormatLine(string message)
+        => $"[{DateTimeOffset.Now:HH:mm:ss}] {message}";
 }
