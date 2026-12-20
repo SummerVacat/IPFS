@@ -34,6 +34,25 @@ public partial class AlbumItemViewModel : ObservableObject, IDisposable
 
     public string FileCountText => $"{Album.Files.Count} 个文件";
 
+    /// <summary>年份与分类的组合文本，例如「2024 · 动画」</summary>
+    public string MetaText
+    {
+        get
+        {
+            var parts = new List<string>(2);
+            if (Album.Year.HasValue) parts.Add(Album.Year.Value.ToString());
+            if (!string.IsNullOrWhiteSpace(Album.Category)) parts.Add(Album.Category.Trim());
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public bool HasMeta => !string.IsNullOrEmpty(MetaText);
+
+    /// <summary>标签展示文本</summary>
+    public string TagsText => string.Join("  ", Album.Tags);
+
+    public bool HasTags => Album.Tags.Count > 0;
+
     /// <summary>无封面时显示的占位字符</summary>
     public string Initial => string.IsNullOrEmpty(Name) ? "?" : Name[..1];
 
@@ -54,6 +73,8 @@ public partial class AlbumItemViewModel : ObservableObject, IDisposable
     public IAsyncRelayCommand CopyCidCommand { get; }
 
     public IAsyncRelayCommand DeleteCommand { get; }
+
+    public IAsyncRelayCommand EditCommand { get; }
 
     public IAsyncRelayCommand CacheCommand { get; }
 
@@ -86,6 +107,9 @@ public partial class AlbumItemViewModel : ObservableObject, IDisposable
     /// <summary>只有本地专辑显示删除项</summary>
     public bool IsDeleteMenuVisible => CacheState == AlbumCacheState.Local;
 
+    /// <summary>只有本地专辑允许编辑元数据</summary>
+    public bool IsEditMenuVisible => CanModify;
+
     /// <summary>是否正在缓存或取消缓存（卡片遮罩据此显示）</summary>
     public bool IsCacheBusy => CacheState == AlbumCacheState.RemoteBusy;
 
@@ -96,7 +120,8 @@ public partial class AlbumItemViewModel : ObservableObject, IDisposable
         Func<AlbumItemViewModel, Task> downloadArchive, Func<AlbumItemViewModel, Task> downloadFolder,
         Func<AlbumItemViewModel, Task> copyCid,
         Func<AlbumItemViewModel, Task> delete, bool canModify = true,
-        Func<AlbumItemViewModel, Task>? cache = null)
+        Func<AlbumItemViewModel, Task>? cache = null,
+        Func<AlbumItemViewModel, Task>? edit = null)
     {
         Album = album;
         CanModify = canModify;
@@ -106,6 +131,7 @@ public partial class AlbumItemViewModel : ObservableObject, IDisposable
         DownloadFolderCommand = new AsyncRelayCommand(() => downloadFolder(this));
         CopyCidCommand = new AsyncRelayCommand(() => copyCid(this));
         DeleteCommand = new AsyncRelayCommand(() => delete(this), () => CanModify);
+        EditCommand = new AsyncRelayCommand(() => edit?.Invoke(this) ?? Task.CompletedTask, () => CanModify);
         //允许执行中再次点击：菜单文案在缓存期间变为「取消缓存」，需要命令保持可用
         CacheCommand = new AsyncRelayCommand(() => cache?.Invoke(this) ?? Task.CompletedTask,
             () => IsRemoteAlbum, AsyncRelayCommandOptions.AllowConcurrentExecutions);

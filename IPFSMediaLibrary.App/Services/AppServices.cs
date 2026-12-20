@@ -28,7 +28,10 @@ public sealed class AppServices : IDisposable
         pageContext = new PageContext(statusLog, new DialogService(owner));
 
         //按依赖顺序创建并注册服务：逆序释放时保证页面先于服务、上传先于节点、节点先于订阅与本地库
-        var libraries = new LibraryService();
+        var metadata = new AlbumMetadataService();
+        Hub.Register(metadata);
+
+        var libraries = new LibraryService(metadata);
         Hub.Register(libraries);
 
         var repository = new RepositoryService(libraries);

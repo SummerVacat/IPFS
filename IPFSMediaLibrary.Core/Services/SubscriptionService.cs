@@ -468,8 +468,13 @@ public sealed class SubscriptionService : IDisposable
         try
         {
             var albums = await connection.Table<Album>().ToListAsync();
+            var tagsMap = await new AlbumMetadataService().GetAllAlbumTagsAsync(connection);
             foreach (var album in albums)
+            {
+                if (tagsMap.TryGetValue(album.Id, out var tags))
+                    album.Tags = tags;
                 result[album.Name] = album;
+            }
         }
         finally
         {

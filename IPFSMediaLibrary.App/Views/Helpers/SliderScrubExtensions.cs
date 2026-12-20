@@ -4,7 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using IPFSMediaLibrary.Services;
 
-namespace IPFSMediaLibrary.Views;
+namespace IPFSMediaLibrary.Views.Helpers;
 
 /// <summary>把 Slider 的指针事件接到 <see cref="ScrubController"/>：按下冻结、松手定位。</summary>
 public static class SliderScrubExtensions

@@ -18,18 +18,23 @@ public partial class IPFSService : IDisposable
     /// <summary>发布请求转发给 LibraryService 的统一发布队列</summary>
     readonly Action<IPFSService>? publishRequester;
 
-    public IPFSService(LocalLibrary library, Action<IPFSService>? publishRequester = null)
+    /// <summary>专辑元数据与标签数据服务</summary>
+    readonly AlbumMetadataService metadata;
+
+    public IPFSService(LocalLibrary library, Action<IPFSService>? publishRequester = null,
+        AlbumMetadataService? metadata = null)
     {
         Library = library;
         this.publishRequester = publishRequester;
+        this.metadata = metadata ?? new AlbumMetadataService();
         //数据库固定名放在库目录下：改名不会搬动文件，迁移失败时临时指向老路径
         SQLKit = new SQLiteKit(Path.GetFileName(library.DatabaseFilePath), Path.GetDirectoryName(library.DatabaseFilePath)!);
     }
 
     public async Task InitializeAsync(IProgress<string> progress)
     {
-        //创建数据库表
-        await SQLKit.InitializeTableAsync<Album>();
+        //创建或补齐专辑、标签与关联表
+        await metadata.InitializeAsync(SQLKit);
         //从数据库专辑列表
         await UpdateAlbumAsync(progress);
         //从IPFS网络加载文件信息
@@ -46,8 +51,13 @@ public partial class IPFSService : IDisposable
             AlbumDict.Clear();
             List<Album>? sourceList = await SQLKit.SQLCx.Table<Album>().ToListAsync();
             if (sourceList == null) return;
+            var tagsMap = await metadata.GetAllAlbumTagsAsync(SQLKit);
             foreach (Album album in sourceList)
+            {
+                if (tagsMap.TryGetValue(album.Id, out var tags))
+                    album.Tags = tags;
                 AlbumDict.AddOrUpdate(album.Name, album, (key, oldValue) => album);
+            }
             progress?.Report("数据库加载完成。");
         }
         catch (Exception e)
@@ -98,10 +108,15 @@ public partial class IPFSService : IDisposable
         var result = await IPFSHttpAPI.UploadFolderAsync(path, progress: progress, token: token);
         progress?.Report($"上传[{albumName}]成功");
         Album album = new(albumName, result);
+        //本地根目录的 Content.txt/md 作为简介首次导入，已有手工简介时由 DataUpdateAsync 保留
+        var contentText = ReadLocalContentDescription(path);
+        if (!string.IsNullOrWhiteSpace(contentText))
+            album.Description = AlbumMetadataService.NormalizeDescription(contentText);
         await dbGate.WaitAsync(token);
         try
         {
             await album.DataUpdateAsync(SQLKit);//根据结果更新数据库
+            album.Tags = await metadata.GetAlbumTagsAsync(SQLKit, album.Id);
         }
         finally
         {
@@ -132,7 +147,7 @@ public partial class IPFSService : IDisposable
             await dbGate.WaitAsync();
             try
             {
-                await SQLKit.SQLCx.DeleteAsync(album);
+                await metadata.DeleteAlbumWithTagsAsync(SQLKit, album);
                 AlbumDict.TryRemove(albumName, out _);
             }
             finally
@@ -163,6 +178,31 @@ public partial class IPFSService : IDisposable
         foreach (var file in album.Files)
             await IPFSHttpAPI.TryUnpinAsync(file.Cid);
     }
+
+    /// <summary>读取专辑根目录的 Content.txt/Content.md 文本，不存在或读取失败返回 null</summary>
+    static string? ReadLocalContentDescription(string folderPath)
+    {
+        try
+        {
+            if (!Directory.Exists(folderPath)) return null;
+            var file = Directory.EnumerateFiles(folderPath)
+                .FirstOrDefault(path =>
+                {
+                    var extension = Path.GetExtension(path);
+                    if (!extension.Equals(".txt", StringComparison.OrdinalIgnoreCase) &&
+                        !extension.Equals(".md", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    return string.Equals(Path.GetFileNameWithoutExtension(path), "Content",
+                        StringComparison.OrdinalIgnoreCase);
+                });
+            return file == null ? null : File.ReadAllText(file);
+        }
+        catch (Exception e)
+        {
+            AppLog.Error(e, $"读取专辑简介文件失败：{folderPath}");
+            return null;
+        }
+    }
 }
 
 #region 数据结构
@@ -173,8 +213,20 @@ public class Album : FolderData, ISQLData
     [Unique]
     public override string Name { get; set; } = "NoName";
     public string Date { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+
+    /// <summary>分类，空字符串表示未分类</summary>
+    public string Category { get; set; } = "";
+
+    /// <summary>年份，null 表示未填写</summary>
+    public int? Year { get; set; }
+
+    /// <summary>简介，可由 Content.txt 导入，也可在应用内编辑</summary>
+    public string Description { get; set; } = "";
+
+    /// <summary>标签名称列表，运行时从 AlbumTag/Tag 加载，不直接存 Album 表</summary>
     [Ignore]
-    public string Content { get; set; } = "NoContent";
+    public List<string> Tags { get; set; } = [];
+
     [Ignore]
     public override List<FileData> Files { get => base.Files; set => base.Files = value; }
     public string? FilesJson//Files的Json序列化字符串，用于数据库存储
@@ -199,8 +251,6 @@ public class Album : FolderData, ISQLData
         }
     }
 
-    private string ContentHash = "";
-
     public Album(string name, FolderData folderData)
     {
         Name = name;
@@ -219,22 +269,20 @@ public class Album : FolderData, ISQLData
         if (result != null) Files = result.Files;
     }
     /// <summary>
-    /// 用CID得到专辑信息
+    /// 简介为空时从专辑内的 Content.* 文件回退读取一次，兼容未导入简介的旧专辑
     /// </summary>
     public async Task LoadInfoAsync()
     {
-        var cotent = Files.Find((arg) => string.Equals(Path.GetFileNameWithoutExtension(arg.Name), "Content", StringComparison.OrdinalIgnoreCase));
-        if (cotent != null) ContentHash = cotent.Cid;
-        if (string.IsNullOrEmpty(ContentHash)) return;
-        using var contentStream = await IPFSHttpAPI.DownloadAsync(IPFSHttpAPI.BuildCommand("cat", ContentHash));
-        using StreamReader reader = new(contentStream); Content = reader.ReadToEnd();
+        if (!string.IsNullOrWhiteSpace(Description)) return;
+        var content = Files.Find((arg) => string.Equals(Path.GetFileNameWithoutExtension(arg.Name), "Content", StringComparison.OrdinalIgnoreCase));
+        if (content == null || string.IsNullOrEmpty(content.Cid)) return;
+        using var contentStream = await IPFSHttpAPI.DownloadAsync(IPFSHttpAPI.BuildCommand("cat", content.Cid));
+        using StreamReader reader = new(contentStream);
+        Description = AlbumMetadataService.NormalizeDescription(reader.ReadToEnd());
     }
     /// <summary>
-    /// 更新或插入类数据
+    /// 更新或插入专辑数据；同名重传保留已有分类、年份、手工简介和标签
     /// </summary>
-    /// <param name="sqlite">要更新的数据库</param>
-    /// <param name="flag">更新数据库的方式，0为同步FilesData列表，其他为增加列表元素</param>
-    /// <returns></returns>
     public async Task DataUpdateAsync(SQLiteKit sqlite)
     {
         //数据插入（先读取是否存在，使用专辑名称查找）
@@ -242,6 +290,11 @@ public class Album : FolderData, ISQLData
         if (data == null)
         {
             await sqlite.SQLCx.InsertAsync(this);
+            if (Id == 0)
+            {
+                var saved = await sqlite.SQLCx.FindAsync<Album>((arg) => arg.Name == Name);
+                if (saved != null) Id = saved.Id;
+            }
         }
         else
         {
@@ -250,7 +303,14 @@ public class Album : FolderData, ISQLData
                 await IPFSHttpAPI.TryUnpinAsync(data.Hash);//删除旧的IPFS网络数据
             data.Hash = Hash;
             data.FilesJson = FilesJson;
+            //重传只补充空简介，不覆盖用户已编辑的分类、年份和简介
+            if (string.IsNullOrWhiteSpace(data.Description) && !string.IsNullOrWhiteSpace(Description))
+                data.Description = AlbumMetadataService.NormalizeDescription(Description);
             await sqlite.SQLCx.UpdateAsync(data);
+            Id = data.Id;
+            Category = data.Category;
+            Year = data.Year;
+            Description = data.Description;
         }
     }
     /// <summary>
@@ -260,7 +320,7 @@ public class Album : FolderData, ISQLData
     public override string Show()
     {
         string info = $"专辑名称：{Name}{Environment.NewLine}{Hash}{Environment.NewLine}日期：{Date}" +
-            $"{Environment.NewLine}简介：{Content} {Environment.NewLine}{Environment.NewLine}";
+            $"{Environment.NewLine}简介：{Description} {Environment.NewLine}{Environment.NewLine}";
         foreach (var file in Files)
             info += $"{file.Show()}{Environment.NewLine}";
         return info;

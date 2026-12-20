@@ -93,6 +93,9 @@ public static class AppConfig
     /// <summary>播放结束后是否自动播放下一个音视频（界面偏好，默认开启）</summary>
     public static bool ContinuousPlayback { get; private set; } = true;
 
+    /// <summary>首页筛选栏是否展开（界面偏好，默认展开）</summary>
+    public static bool FilterBarExpanded { get; private set; } = true;
+
     /// <summary>老配置中的数据仓库名称：仅用于迁移时命名首个本地库</summary>
     public static string LegacyRepositoryName { get; private set; } = DefaultRepositoryName;
 
@@ -210,6 +213,14 @@ public static class AppConfig
         Persist();
     }
 
+    /// <summary>记录首页筛选栏展开状态；值未变化时不写盘</summary>
+    public static void SaveFilterBarExpanded(bool expanded)
+    {
+        if (FilterBarExpanded == expanded) return;
+        FilterBarExpanded = expanded;
+        Persist();
+    }
+
     /// <summary>读取配置文件；文件不存在或内容损坏时保持默认值</summary>
     public static void Load()
     {
@@ -231,6 +242,7 @@ public static class AppConfig
                 : data.DatabaseFileName!;
             IsDarkMode = data.IsDarkMode ?? false;
             ContinuousPlayback = data.ContinuousPlayback ?? true;
+            FilterBarExpanded = data.FilterBarExpanded ?? true;
             LegacyRepositoryName = string.IsNullOrWhiteSpace(data.RepositoryName)
                 ? DefaultRepositoryName
                 : data.RepositoryName!.Trim();
@@ -415,7 +427,8 @@ public static class AppConfig
                     BackupFolder = string.IsNullOrWhiteSpace(BackupFolderName) ? null : BackupFolderName,
                     DownloadFolder = string.IsNullOrWhiteSpace(DownloadFolderName) ? null : DownloadFolderName,
                     UploadFolder = string.IsNullOrWhiteSpace(UploadFolderName) ? null : UploadFolderName,
-                    ContinuousPlayback = ContinuousPlayback
+                    ContinuousPlayback = ContinuousPlayback,
+                    FilterBarExpanded = FilterBarExpanded
                 };
                 //临时文件 + 原子替换，避免并发写入或中途失败留下损坏的 settings.json
                 var tempPath = ConfigFilePath + ".tmp";
@@ -527,4 +540,7 @@ public sealed class AppSettingsData
 
     /// <summary>连播偏好；空（老配置）表示默认开启</summary>
     public bool? ContinuousPlayback { get; set; }
+
+    /// <summary>首页筛选栏展开状态；空（老配置）表示默认展开</summary>
+    public bool? FilterBarExpanded { get; set; }
 }

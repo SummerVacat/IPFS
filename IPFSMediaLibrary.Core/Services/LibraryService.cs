@@ -17,6 +17,7 @@ public sealed class LibraryService : IDisposable
 
     readonly Dictionary<string, IPFSService> services = [];
     readonly HashSet<string> initialized = [];
+    readonly AlbumMetadataService metadata;
 
     //发布队列：Queue + HashSet + lock 保证入队/去重原子，SemaphoreSlim 唤醒单 worker
     readonly object publishLock = new();
@@ -48,8 +49,9 @@ public sealed class LibraryService : IDisposable
     /// <summary>删除本地库前触发，供界面层取消该库在途/排队的上传任务并等待结束</summary>
     public event Func<LocalLibrary, Task>? LibraryDeleting;
 
-    public LibraryService()
+    public LibraryService(AlbumMetadataService? metadata = null)
     {
+        this.metadata = metadata ?? new AlbumMetadataService();
         MigrateLegacyIfNeeded();
 
         foreach (var library in AppConfig.Libraries.OrderBy(lib => lib.CreatedAt, StringComparer.Ordinal))
@@ -77,7 +79,7 @@ public sealed class LibraryService : IDisposable
     {
         if (services.TryGetValue(library.Id, out var service)) return service;
 
-        service = new IPFSService(library, s => RequestPublish(s.Library));
+        service = new IPFSService(library, s => RequestPublish(s.Library), metadata);
         services[library.Id] = service;
         return service;
     }

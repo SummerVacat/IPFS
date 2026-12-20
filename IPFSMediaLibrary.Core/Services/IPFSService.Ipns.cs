@@ -20,7 +20,7 @@ public partial class IPFSService
     public string PublishDirectoryPath => Library.PublishDirectoryPath;
 
     /// <summary>把发布请求交给 LibraryService 的统一后台发布队列，立即返回</summary>
-    void RequestPublish() => publishRequester?.Invoke(this);
+    public void RequestPublish() => publishRequester?.Invoke(this);
 
     /// <summary>
     /// 执行一次数据库快照发布（构建快照 → 上传快照 → name/publish → 回写发布状态）。

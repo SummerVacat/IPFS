@@ -8,6 +8,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using IPFSMediaLibrary.ViewModels;
+using IPFSMediaLibrary.Views;
 
 namespace IPFSMediaLibrary.Services;
 
@@ -182,6 +183,21 @@ public sealed class DialogService(TopLevel owner) : IDialogService
         };
         cancelButton.Click += (_, _) => dialog.Close();
 
+        await dialog.ShowDialog(window);
+        return result;
+    }
+
+    public async Task<AlbumEditResult?> EditAlbumAsync(AlbumEditRequest request)
+    {
+        AlbumEditResult? result = null;
+        var viewModel = new AlbumEditViewModel(request);
+        var dialog = new AlbumEditDialog { DataContext = viewModel };
+        viewModel.Saved += value =>
+        {
+            result = value;
+            dialog.Close();
+        };
+        viewModel.Canceled += dialog.Close;
         await dialog.ShowDialog(window);
         return result;
     }

@@ -3,7 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 
-namespace IPFSMediaLibrary.Views;
+namespace IPFSMediaLibrary.Views.Helpers;
 
 /// <summary>
 /// 鼠标静止一段时间后收起目标控件，移动鼠标或外部唤醒时重新展开。

@@ -1,6 +1,7 @@
 ﻿using Avalonia.Controls;
 using Avalonia.Input;
 using IPFSMediaLibrary.ViewModels;
+using IPFSMediaLibrary.Views.Helpers;
 using System.ComponentModel;
 
 namespace IPFSMediaLibrary.Views;

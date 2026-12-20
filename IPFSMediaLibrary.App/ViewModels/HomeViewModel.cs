@@ -26,6 +26,19 @@ public partial class HomeViewModel : PageViewModelBase
     readonly INodeStatus nodeStatus;
     readonly UploadQueueService uploadQueue;
     readonly Func<Album, DetailViewModel> createDetail;
+    readonly AlbumMetadataService metadata;
+
+    /// <summary>当前数据源的全部专辑卡片，Albums 只保存筛选后的可见项</summary>
+    readonly List<AlbumItemViewModel> allAlbumItems = [];
+
+    /// <summary>重建筛选选项期间暂时屏蔽筛选回调</summary>
+    bool updatingFilters;
+
+    /// <summary>当前数据源是否允许修改元数据</summary>
+    bool currentCanModify = true;
+
+    /// <summary>当前数据源没有专辑时的默认空状态提示</summary>
+    string defaultEmptyMessage = "暂无专辑，点击「上传专辑」添加第一个专辑。";
 
     CancellationTokenSource coverCts = new();
 
@@ -73,6 +86,58 @@ public partial class HomeViewModel : PageViewModelBase
     /// <summary>列表为空时的具体提示（本地空库、订阅解析中或解析失败）</summary>
     [ObservableProperty]
     private string emptyMessage = "暂无专辑，点击「上传专辑」添加第一个专辑。";
+
+    /// <summary>首页搜索关键字，匹配专辑名、文件名、分类、年份、标签和简介</summary>
+    [ObservableProperty]
+    private string searchText = "";
+
+    /// <summary>分类筛选，值为「全部分类」时不过滤</summary>
+    [ObservableProperty]
+    private string selectedCategory = "全部分类";
+
+    /// <summary>年份筛选，值为「全部年份」时不过滤</summary>
+    [ObservableProperty]
+    private string selectedYear = "全部年份";
+
+    /// <summary>筛选栏是否展开，默认展开，状态持久化到配置</summary>
+    [ObservableProperty]
+    private bool isFilterBarExpanded = AppConfig.FilterBarExpanded;
+
+    /// <summary>当前是否存在生效的筛选条件</summary>
+    public bool HasActiveFilters { get; private set; }
+
+    /// <summary>折叠状态下显示的筛选条件摘要</summary>
+    public string ActiveFilterSummary { get; private set; } = "未启用筛选条件";
+
+    public ObservableCollection<string> CategoryOptions { get; } = ["全部分类"];
+    public ObservableCollection<string> YearOptions { get; } = ["全部年份"];
+    public ObservableCollection<TagFilterOption> TagOptions { get; } = [];
+
+    partial void OnSearchTextChanged(string value) => ApplyFilters();
+    partial void OnSelectedCategoryChanged(string value) => ApplyFilters();
+    partial void OnSelectedYearChanged(string value) => ApplyFilters();
+    partial void OnIsFilterBarExpandedChanged(bool value) => AppConfig.SaveFilterBarExpanded(value);
+
+    [RelayCommand]
+    void ToggleFilterBar() => IsFilterBarExpanded = !IsFilterBarExpanded;
+
+    [RelayCommand]
+    void ClearFilters()
+    {
+        updatingFilters = true;
+        try
+        {
+            SearchText = "";
+            SelectedCategory = "全部分类";
+            SelectedYear = "全部年份";
+            foreach (var tag in TagOptions) tag.IsSelected = false;
+        }
+        finally
+        {
+            updatingFilters = false;
+        }
+        ApplyFilters();
+    }
 
     /// <summary>是否正在上传（顶栏据此显示取消按钮）</summary>
     [ObservableProperty]
@@ -134,6 +199,7 @@ public partial class HomeViewModel : PageViewModelBase
         nodeStatus = hub.Get<INodeStatus>(this);
         uploadQueue = hub.Get<UploadQueueService>(this);
         createDetail = hub.CreateDetail;
+        metadata = hub.Get<AlbumMetadataService>(this);
         lastActiveLibraryId = libraries.ActiveLibrary.Id;
 
         Albums.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsEmpty));
@@ -836,25 +902,221 @@ public partial class HomeViewModel : PageViewModelBase
         coverCts.Dispose();
         coverCts = new CancellationTokenSource();
 
-        foreach (var item in Albums)
+        foreach (var item in allAlbumItems)
             item.Dispose();
+        allAlbumItems.Clear();
         Albums.Clear();
 
-        EmptyMessage = canModify
+        currentCanModify = canModify;
+        defaultEmptyMessage = canModify
             ? "暂无专辑，点击「上传专辑」添加第一个专辑。"
             : "该订阅暂无专辑。";
+        EmptyMessage = defaultEmptyMessage;
 
-        foreach (var album in albums.OrderBy(album => album.Name))
+        var albumList = albums.OrderBy(album => album.Name).ToList();
+        RebuildFilterOptions(albumList);
+
+        foreach (var album in albumList)
         {
             var item = new AlbumItemViewModel(album, OpenAlbum, DownloadAlbumArchiveAsync,
                 DownloadAlbumFolderAsync, CopyAlbumCidAsync,
-                DeleteAlbumAsync, canModify, ToggleCacheAsync);
+                DeleteAlbumAsync, canModify, ToggleCacheAsync, EditAlbumAsync);
             item.ApplyCacheState(ResolveCacheState(album, canModify));
-            Albums.Add(item);
+            allAlbumItems.Add(item);
         }
 
-        coversPending = true;
-        _ = LoadCoversAsync(coverCts.Token);
+        ApplyFilters();
+    }
+
+    /// <summary>按当前搜索词、分类、年份和标签过滤全部专辑卡片</summary>
+    void ApplyFilters()
+    {
+        if (updatingFilters || disposed) return;
+
+        var keywords = (SearchText ?? string.Empty)
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var category = SelectedCategory ?? "全部分类";
+        var year = SelectedYear ?? "全部年份";
+        var selectedTags = TagOptions.Where(tag => tag.IsSelected).Select(tag => tag.Name).ToList();
+
+        UpdateFilterSummary(keywords, category, year, selectedTags);
+
+        Albums.Clear();
+        foreach (var item in allAlbumItems)
+        {
+            if (MatchesFilters(item.Album, keywords, category, year, selectedTags))
+                Albums.Add(item);
+        }
+
+        if (allAlbumItems.Count == 0)
+            EmptyMessage = defaultEmptyMessage;
+        else if (Albums.Count == 0)
+            EmptyMessage = "没有匹配筛选条件的专辑。";
+        else
+            EmptyMessage = defaultEmptyMessage;
+
+        if (Albums.Count > 0)
+        {
+            coversPending = true;
+            _ = LoadCoversAsync(coverCts.Token);
+        }
+    }
+
+    /// <summary>更新折叠状态显示的筛选条件摘要</summary>
+    void UpdateFilterSummary(string[] keywords, string category, string year, IReadOnlyList<string> selectedTags)
+    {
+        var parts = new List<string>();
+
+        if (keywords.Length > 0)
+            parts.Add($"搜索「{string.Join(" ", keywords)}」");
+        if (!string.IsNullOrEmpty(category) && !string.Equals(category, "全部分类", StringComparison.Ordinal))
+            parts.Add($"分类「{category}」");
+        if (!string.IsNullOrEmpty(year) && !string.Equals(year, "全部年份", StringComparison.Ordinal))
+            parts.Add($"年份「{year}」");
+        foreach (var tag in selectedTags)
+            parts.Add($"标签「{tag}」");
+
+        HasActiveFilters = parts.Count > 0;
+        ActiveFilterSummary = HasActiveFilters
+            ? $"已启用 {parts.Count} 个条件：{string.Join("、", parts)}"
+            : "未启用筛选条件";
+
+        OnPropertyChanged(nameof(HasActiveFilters));
+        OnPropertyChanged(nameof(ActiveFilterSummary));
+    }
+
+    /// <summary>根据当前专辑数据重建分类、年份与标签筛选选项，并尽量保留原选择</summary>
+    void RebuildFilterOptions(IReadOnlyList<Album> albums)
+    {
+        updatingFilters = true;
+        try
+        {
+            var previousCategory = SelectedCategory;
+            var previousYear = SelectedYear;
+            var selectedTags = TagOptions
+                .Where(tag => tag.IsSelected)
+                .Select(tag => tag.Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            CategoryOptions.Clear();
+            CategoryOptions.Add("全部分类");
+            foreach (var category in albums
+                         .Select(album => (album.Category ?? string.Empty).Trim())
+                         .Where(category => category.Length > 0)
+                         .Distinct(StringComparer.OrdinalIgnoreCase)
+                         .OrderBy(category => category, StringComparer.CurrentCultureIgnoreCase))
+                CategoryOptions.Add(category);
+            SelectedCategory = CategoryOptions.FirstOrDefault(option =>
+                string.Equals(option, previousCategory, StringComparison.OrdinalIgnoreCase)) ?? "全部分类";
+
+            YearOptions.Clear();
+            YearOptions.Add("全部年份");
+            foreach (var year in albums
+                         .Where(album => album.Year.HasValue)
+                         .Select(album => album.Year!.Value)
+                         .Distinct()
+                         .OrderByDescending(year => year))
+                YearOptions.Add(year.ToString());
+            SelectedYear = YearOptions.FirstOrDefault(option =>
+                string.Equals(option, previousYear, StringComparison.Ordinal)) ?? "全部年份";
+
+            TagOptions.Clear();
+            foreach (var tag in albums
+                         .SelectMany(album => album.Tags)
+                         .Where(tag => !string.IsNullOrWhiteSpace(tag))
+                         .Distinct(StringComparer.OrdinalIgnoreCase)
+                         .OrderBy(tag => tag, StringComparer.CurrentCultureIgnoreCase))
+            {
+                TagOptions.Add(new TagFilterOption(tag, selectedTags.Contains(tag), ApplyFilters));
+            }
+        }
+        finally
+        {
+            updatingFilters = false;
+        }
+    }
+
+    static bool MatchesFilters(Album album, string[] keywords, string category, string year,
+        IReadOnlyList<string> selectedTags)
+    {
+        if (!string.IsNullOrEmpty(category) &&
+            !string.Equals(category, "全部分类", StringComparison.Ordinal) &&
+            !string.Equals(album.Category?.Trim(), category, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (!string.IsNullOrEmpty(year) &&
+            !string.Equals(year, "全部年份", StringComparison.Ordinal) &&
+            !string.Equals(album.Year?.ToString(), year, StringComparison.Ordinal))
+            return false;
+
+        foreach (var tag in selectedTags)
+        {
+            if (!album.Tags.Any(item => string.Equals(item, tag, StringComparison.OrdinalIgnoreCase)))
+                return false;
+        }
+
+        if (keywords.Length == 0) return true;
+
+        var haystack = string.Join('\n',
+            album.Name,
+            album.Category ?? string.Empty,
+            album.Year?.ToString() ?? string.Empty,
+            album.Description ?? string.Empty,
+            string.Join('\n', album.Tags),
+            string.Join('\n', album.Files.Select(file => file.Name)));
+        return keywords.All(keyword =>
+            haystack.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>编辑本地专辑的分类、年份、标签与简介，保存后入队后台发布</summary>
+    async Task EditAlbumAsync(AlbumItemViewModel item)
+    {
+        if (!IsLocalSource || IsBusy) return;
+        var service = CurrentService;
+        if (service == null) return;
+
+        var album = item.Album;
+        try
+        {
+            var categories = await metadata.GetCategoriesAsync(service.SQLKit);
+            var tagUsages = await metadata.GetTagUsagesAsync(service.SQLKit);
+            var request = new AlbumEditRequest(
+                album.Name,
+                album.Category,
+                album.Year,
+                album.Description,
+                album.Tags.ToList(),
+                categories,
+                tagUsages.Select(tag => tag.Name).ToList());
+
+            var result = await Dialogs.EditAlbumAsync(request);
+            if (result == null) return;
+
+            IsBusy = true;
+            Log.SetStatus($"正在保存专辑[{album.Name}]信息…");
+            await metadata.UpdateAlbumMetadataAsync(service.SQLKit, album.Id,
+                result.Category, result.Year, result.Description);
+            await metadata.SetAlbumTagsAsync(service.SQLKit, album.Id, result.Tags);
+
+            album.Category = result.Category;
+            album.Year = result.Year;
+            album.Description = result.Description;
+            album.Tags = result.Tags.ToList();
+            service.RequestPublish();
+            RefreshAlbums();
+            Log.Append($"已保存专辑[{album.Name}]信息，数据库已加入后台发布队列。");
+            Log.SetStatus("专辑信息已保存");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(ex, $"编辑专辑[{album.Name}]信息失败");
+            Log.Append($"编辑专辑信息失败：{ex.Message}");
+            Log.SetStatus("编辑专辑信息失败");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     /// <summary>限流加载封面，避免同时向 IPFS 发起大量请求</summary>
@@ -1330,10 +1592,31 @@ public partial class HomeViewModel : PageViewModelBase
         cacheCts?.Cancel();
         coverCts.Cancel();
         coverCts.Dispose();
-        foreach (var item in Albums)
+        foreach (var item in allAlbumItems)
             item.Dispose();
+        allAlbumItems.Clear();
         Albums.Clear();
     }
 
     #endregion
+}
+
+/// <summary>首页标签筛选选项，勾选状态变化时通知首页重新过滤</summary>
+public partial class TagFilterOption : ObservableObject
+{
+    readonly Action? onChanged;
+
+    public string Name { get; }
+
+    [ObservableProperty]
+    private bool isSelected;
+
+    public TagFilterOption(string name, bool selected, Action? onChanged)
+    {
+        Name = name;
+        this.onChanged = onChanged;
+        isSelected = selected;
+    }
+
+    partial void OnIsSelectedChanged(bool value) => onChanged?.Invoke();
 }

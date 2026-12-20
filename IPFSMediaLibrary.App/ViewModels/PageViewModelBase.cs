@@ -129,6 +129,9 @@ public interface IDialogService
         IReadOnlyList<string> publishKeyOptions,
         Func<string, string?>? validateName);
 
+    /// <summary>编辑专辑分类、年份、标签与简介；取消时返回 null</summary>
+    Task<AlbumEditResult?> EditAlbumAsync(AlbumEditRequest request);
+
     /// <summary>复制文本到系统剪贴板</summary>
     Task CopyToClipboardAsync(string text);
 
@@ -144,6 +147,23 @@ public sealed record BackupSnapshotOptions(bool IncludeLogs);
 
 /// <summary>导入密钥的选择结果：文件列表或备份目录二选一</summary>
 public sealed record KeyImportSelection(IReadOnlyList<string>? Files, string? Directory);
+
+/// <summary>专辑元数据编辑请求：当前值及可选项</summary>
+public sealed record AlbumEditRequest(
+    string AlbumName,
+    string Category,
+    int? Year,
+    string Description,
+    IReadOnlyList<string> Tags,
+    IReadOnlyList<string> Categories,
+    IReadOnlyList<string> TagSuggestions);
+
+/// <summary>专辑元数据编辑结果</summary>
+public sealed record AlbumEditResult(
+    string Category,
+    int? Year,
+    string Description,
+    IReadOnlyList<string> Tags);
 
 /// <summary>
 /// 页面共享依赖：由组合根创建一次，传给每个页面。

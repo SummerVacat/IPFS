@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
 
-namespace IPFSMediaLibrary.Views;
+namespace IPFSMediaLibrary.Views.Helpers;
 
 /// <summary>
 /// 让 Windows 原生标题栏跟随应用主题（DWMWA_USE_IMMERSIVE_DARK_MODE）。

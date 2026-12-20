@@ -12,6 +12,17 @@
         <StreamGeometry x:Key="IconChevronRight">M8.59 16.59 10 18l6-6-6-6-1.41 1.41L13.17 12z</StreamGeometry>
         <StreamGeometry x:Key="IconSnapshot">M20 5h-3.17L15 3H9L7.17 5H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V7a2 2 0 00-2-2zm-8 13a5 5 0 110-10 5 5 0 010 10zm0-2a3 3 0 100-6 3 3 0 000 6z</StreamGeometry>
 
+        <!-- 缓存遮罩：网格卡片与列表行共用 -->
+        <DataTemplate x:Key="CacheBusyOverlayTemplate" x:DataType="vm:AlbumItemViewModel">
+            <Border Classes="cacheOverlay">
+                <StackPanel Orientation="Horizontal" Spacing="8"
+                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <ProgressBar IsIndeterminate="True" Width="80" Height="4" />
+                    <TextBlock Classes="overlayText" Text="缓存中…" VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
         <!-- 专辑右键菜单：网格与列表共用一份，可见性全部由缓存状态派生 -->
         <ContextMenu x:Key="AlbumMenu" x:DataType="vm:AlbumItemViewModel" Opening="AlbumMenuOpening">
             <MenuItem Header="打开" Command="{Binding OpenCommand}" />
@@ -22,6 +33,8 @@
             <MenuItem Header="复制 CID" Command="{Binding CopyCidCommand}" />
             <MenuItem Header="{Binding CacheMenuText}" Command="{Binding CacheCommand}"
                       IsVisible="{Binding IsCacheMenuVisible}" />
+            <MenuItem Header="编辑信息" Command="{Binding EditCommand}"
+                      IsVisible="{Binding IsEditMenuVisible}" />
             <MenuItem Header="删除专辑" Command="{Binding DeleteCommand}"
                       IsVisible="{Binding IsDeleteMenuVisible}" />
         </ContextMenu>
@@ -32,47 +45,49 @@
         <DataTemplate x:Key="AlbumCardTemplate" x:DataType="vm:AlbumItemViewModel">
             <Button Command="{Binding OpenCommand}"
                     ContextMenu="{StaticResource AlbumMenu}"
-                    Padding="0" Margin="0,0,5,5"
+                    Padding="0" Margin="0,0,4,4"
                     Background="Transparent" BorderThickness="0">
-                <Border Width="220" Height="186" CornerRadius="6"
-                        Background="{DynamicResource CardBackgroundBrush}"
-                        BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
-                        ClipToBounds="True">
+                <Border Classes="card" Width="220" CornerRadius="6" ClipToBounds="True">
                     <Panel>
-                        <Grid RowDefinitions="128,*">
+                        <Grid RowDefinitions="120,Auto">
                             <Border Grid.Row="0" Background="{DynamicResource CoverBackgroundBrush}">
                                 <Panel>
                                     <Image Source="{Binding Cover}" Stretch="UniformToFill" />
-                                    <TextBlock Text="{Binding Initial}"
+                                    <TextBlock Classes="coverInitial" Text="{Binding Initial}"
                                                IsVisible="{Binding !HasCover}"
-                                               FontSize="40" Opacity="0.35"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
-                                    <Border IsVisible="{Binding IsCached}"
+                                               FontSize="40" />
+                                    <Border Classes="badge" IsVisible="{Binding IsCached}"
                                             HorizontalAlignment="Right" VerticalAlignment="Top"
-                                            Margin="6" Padding="5,1" CornerRadius="3"
-                                            Background="{DynamicResource CardBusyOverlayBrush}">
-                                        <TextBlock Text="已缓存" FontSize="10"
-                                                   Foreground="{DynamicResource MediaOverlayForegroundBrush}" />
+                                            Margin="8">
+                                        <TextBlock Classes="badgeText" Text="已缓存" />
                                     </Border>
                                 </Panel>
                             </Border>
-                            <StackPanel Grid.Row="1" Margin="10,6" Spacing="2">
-                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                            <StackPanel Grid.Row="1" Margin="8,6" Spacing="2">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                    <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1" Classes="meta"
+                                               Text="{Binding MetaText}"
+                                               IsVisible="{Binding HasMeta}"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                                <TextBlock Classes="tags" Text="{Binding TagsText}"
+                                           IsVisible="{Binding HasTags}"
                                            TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding Date}" FontSize="11" Opacity="0.65" />
-                                <TextBlock Text="{Binding FileCountText}" FontSize="11" Opacity="0.65" />
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Classes="muted" Text="{Binding Date}" />
+                                    <TextBlock Classes="muted" Text="·" />
+                                    <TextBlock Classes="muted" Text="{Binding FileCountText}" />
+                                </StackPanel>
                             </StackPanel>
                         </Grid>
-                        <Border IsVisible="{Binding IsCacheBusy}"
-                                Background="{DynamicResource CardBusyOverlayBrush}"
-                                IsHitTestVisible="False">
-                            <StackPanel Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <ProgressBar IsIndeterminate="True" Width="80" Height="4" />
-                                <TextBlock Text="缓存中…" FontSize="11"
-                                           Foreground="{DynamicResource MediaOverlayForegroundBrush}" />
-                            </StackPanel>
-                        </Border>
+                        <ContentPresenter Content="{Binding}"
+                                          ContentTemplate="{StaticResource CacheBusyOverlayTemplate}"
+                                          IsVisible="{Binding IsCacheBusy}"
+                                          HorizontalAlignment="Stretch"
+                                          VerticalAlignment="Stretch" />
                     </Panel>
                 </Border>
             </Button>
@@ -83,11 +98,9 @@
             <Button Command="{Binding OpenCommand}"
                     ContextMenu="{StaticResource AlbumMenu}"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                    Padding="0" Margin="0,0,0,6"
+                    Padding="0" Margin="0,0,0,4"
                     Background="Transparent" BorderThickness="0">
-                <Border Background="{DynamicResource CardBackgroundBrush}"
-                        BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
-                        CornerRadius="3" Padding="10,6">
+                <Border Classes="card" CornerRadius="3" Padding="8,6">
                     <Panel>
                         <Grid ColumnDefinitions="56,*,Auto">
                             <Border Grid.Column="0" Width="52" Height="52"
@@ -95,61 +108,115 @@
                                     Background="{DynamicResource CoverBackgroundBrush}">
                                 <Panel>
                                     <Image Source="{Binding Cover}" Stretch="UniformToFill" />
-                                    <TextBlock Text="{Binding Initial}"
+                                    <TextBlock Classes="coverInitial" Text="{Binding Initial}"
                                                IsVisible="{Binding !HasCover}"
-                                               FontSize="20" Opacity="0.35"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
+                                               FontSize="20" />
                                 </Panel>
                             </Border>
-                            <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
+                            <StackPanel Grid.Column="1" Margin="8,0" VerticalAlignment="Center" Spacing="2">
                                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding Date}" FontSize="11" Opacity="0.65" />
+                                <TextBlock Classes="meta" Text="{Binding MetaText}"
+                                           IsVisible="{Binding HasMeta}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Classes="tags" Text="{Binding TagsText}"
+                                           IsVisible="{Binding HasTags}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Classes="muted" Text="{Binding Date}" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding FileCountText}"
-                                           FontSize="11" Opacity="0.65" HorizontalAlignment="Right" />
-                                <Border IsVisible="{Binding IsCached}"
-                                        HorizontalAlignment="Right" Padding="5,1" CornerRadius="3"
-                                        Background="{DynamicResource CardBusyOverlayBrush}">
-                                    <TextBlock Text="已缓存" FontSize="10"
-                                               Foreground="{DynamicResource MediaOverlayForegroundBrush}" />
+                                <TextBlock Classes="muted" Text="{Binding FileCountText}"
+                                           HorizontalAlignment="Right" />
+                                <Border Classes="badge" IsVisible="{Binding IsCached}"
+                                        HorizontalAlignment="Right">
+                                    <TextBlock Classes="badgeText" Text="已缓存" />
                                 </Border>
                             </StackPanel>
                         </Grid>
-                        <Border IsVisible="{Binding IsCacheBusy}"
-                                Background="{DynamicResource CardBusyOverlayBrush}"
-                                IsHitTestVisible="False">
-                            <StackPanel Orientation="Horizontal" Spacing="8"
-                                        HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <ProgressBar IsIndeterminate="True" Width="80" Height="4" />
-                                <TextBlock Text="缓存中…" FontSize="11" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource MediaOverlayForegroundBrush}" />
-                            </StackPanel>
-                        </Border>
+                        <ContentPresenter Content="{Binding}"
+                                          ContentTemplate="{StaticResource CacheBusyOverlayTemplate}"
+                                          IsVisible="{Binding IsCacheBusy}"
+                                          HorizontalAlignment="Stretch"
+                                          VerticalAlignment="Stretch" />
                     </Panel>
                 </Border>
             </Button>
         </DataTemplate>
     </UserControl.Resources>
 
-    <DockPanel Margin="5" >
+    <UserControl.Styles>
+        <!-- 次要文字：日期、文件数等 -->
+        <Style Selector="TextBlock.muted">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Opacity" Value="0.65" />
+        </Style>
+
+        <!-- 元数据文字：年份、分类 -->
+        <Style Selector="TextBlock.meta">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Opacity" Value="0.75" />
+        </Style>
+
+        <!-- 标签文字 -->
+        <Style Selector="TextBlock.tags">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Opacity" Value="0.65" />
+        </Style>
+
+        <!-- 卡片容器 -->
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+
+        <!-- 已缓存徽标 -->
+        <Style Selector="Border.badge">
+            <Setter Property="Padding" Value="5,1" />
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Background" Value="{DynamicResource CardBusyOverlayBrush}" />
+        </Style>
+
+        <Style Selector="TextBlock.badgeText">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Foreground" Value="{DynamicResource MediaOverlayForegroundBrush}" />
+        </Style>
+
+        <!-- 缓存遮罩 -->
+        <Style Selector="Border.cacheOverlay">
+            <Setter Property="Background" Value="{DynamicResource CardBusyOverlayBrush}" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+        </Style>
+
+        <Style Selector="TextBlock.overlayText">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{DynamicResource MediaOverlayForegroundBrush}" />
+        </Style>
+
+        <!-- 封面占位文字 -->
+        <Style Selector="TextBlock.coverInitial">
+            <Setter Property="Opacity" Value="0.35" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Styles>
+
+    <DockPanel Margin="4">
 
         <!-- 本页状态行：贴在页面最下方，不再占用全局状态栏 -->
-        <Border DockPanel.Dock="Bottom" Height="20" Padding="0,0"
+        <Border DockPanel.Dock="Bottom" Height="20"
                 BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,0">
             <TextBlock Text="{Binding Log.Status}" FontSize="12" Opacity="0.75"
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </Border>
 
         <!-- 左侧数据源栏：本地数据 + IPNS 订阅，可折叠 -->
-        <Border DockPanel.Dock="Left" Width="{Binding SourceBarWidth}" Margin="0,0,5,0"
+        <Border DockPanel.Dock="Left" Width="{Binding SourceBarWidth}" Margin="0,0,4,0"
                 Background="{DynamicResource BarBackgroundBrush}"
                 BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1"
                 CornerRadius="2" ClipToBounds="True">
             <DockPanel>
-                <Grid DockPanel.Dock="Top" Height="32">
-                    <TextBlock Text="数据源" Margin="10,0,0,0" FontSize="12" Opacity="0.7"
+                <Grid DockPanel.Dock="Top" Height="30">
+                    <TextBlock Text="数据源" Margin="8,0,0,0" FontSize="12" Opacity="0.7"
                                VerticalAlignment="Center"
                                IsVisible="{Binding !IsSourceBarCollapsed}" />
                     <Button HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -167,7 +234,7 @@
                 </Grid>
 
                 <ListBox ItemsSource="{Binding Sources}" SelectedItem="{Binding ActiveSource}"
-                         Background="Transparent" BorderThickness="0" Margin="4,2,4,6">
+                         Background="Transparent" BorderThickness="0" Margin="4,2,4,4">
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:AlbumSource">
                             <StackPanel Orientation="Horizontal" Spacing="8" ToolTip.Tip="{Binding Name}"
@@ -186,6 +253,64 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
             </DockPanel>
+        </Border>
+
+        <!-- 首页筛选栏：搜索专辑名/文件名/简介，按分类、年份、标签过滤 -->
+        <Border DockPanel.Dock="Top" Margin="0,0,0,4" Padding="6,4"
+                Background="{DynamicResource CardBackgroundBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
+                CornerRadius="3">
+            <StackPanel>
+                <!-- 折叠状态栏：保持紧凑，筛选条件仍然生效 -->
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6"
+                      IsVisible="{Binding !IsFilterBarExpanded}">
+                    <Button Grid.Column="0" Content="筛选 ▾"
+                            Command="{Binding ToggleFilterBarCommand}"
+                            Padding="6,2" MinHeight="22" FontSize="11.5"
+                            VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding ActiveFilterSummary}"
+                               IsVisible="{Binding HasActiveFilters}"
+                               FontSize="11.5" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                    <Button Grid.Column="2" Content="清空"
+                            Command="{Binding ClearFiltersCommand}"
+                            IsVisible="{Binding HasActiveFilters}"
+                            Padding="6,2" MinHeight="22" FontSize="11.5"
+                            VerticalAlignment="Center" />
+                </Grid>
+
+                <!-- 展开状态：搜索、分类、年份、标签 -->
+                <StackPanel Spacing="2" IsVisible="{Binding IsFilterBarExpanded}">
+                    <Grid ColumnDefinitions="*,140,110,Auto,Auto" ColumnSpacing="6">
+                        <TextBox Grid.Column="0" Text="{Binding SearchText, Mode=TwoWay}"
+                                 PlaceholderText="搜索专辑名、文件名、简介..." />
+                        <ComboBox Grid.Column="1" ItemsSource="{Binding CategoryOptions}"
+                                  SelectedItem="{Binding SelectedCategory, Mode=TwoWay}"
+                                  HorizontalAlignment="Stretch" />
+                        <ComboBox Grid.Column="2" ItemsSource="{Binding YearOptions}"
+                                  SelectedItem="{Binding SelectedYear, Mode=TwoWay}"
+                                  HorizontalAlignment="Stretch" />
+                        <Button Grid.Column="3" Content="清空筛选"
+                                Command="{Binding ClearFiltersCommand}" />
+                        <Button Grid.Column="4" Content="收起 ▲"
+                                Command="{Binding ToggleFilterBarCommand}" />
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding TagOptions}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TagFilterOption">
+                                <CheckBox Content="{Binding Name}"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                          FontSize="12" Margin="0,0,8,-2" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
         </Border>
 
         <!-- 无文件时的提示文字：本地空库或订阅解析中/失败状态 -->

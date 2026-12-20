@@ -422,9 +422,9 @@ public partial class DetailViewModel(PageContext context, Album album, IPlayback
 
     async Task LoadAlbumInfoAsync(CancellationToken token)
     {
-        //简介与封面都来自 IPFS 网络，放到后台线程避免阻塞界面
+        //简介优先使用数据库字段；为空时由 LoadInfoAsync 从 Content.* 回退读取
         await Task.Run(() => Album.LoadInfoAsync(), token);
-        Content = Album.Content;
+        Content = Album.Description;
 
         var bitmap = await ImagePreviewService.LoadCoverAsync(Album, 480, 360, token);
         if (bitmap != null) Cover = bitmap;

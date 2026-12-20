@@ -15,6 +15,7 @@ public sealed class ServiceHub : IDisposable
     bool disposed;
 
     // 功能分区属性：便于阅读，实际实例均来自注册表
+    public AlbumMetadataService AlbumMetadata => Get<AlbumMetadataService>();
     public LibraryService Libraries => Get<LibraryService>();
     public RepositoryService Repository => Get<RepositoryService>();
     public UploadQueueService UploadQueue => Get<UploadQueueService>();

@@ -2,6 +2,7 @@
 using Avalonia.Styling;
 using IPFSMediaLibrary.Services;
 using IPFSMediaLibrary.ViewModels;
+using IPFSMediaLibrary.Views.Helpers;
 
 namespace IPFSMediaLibrary.Views;
 
