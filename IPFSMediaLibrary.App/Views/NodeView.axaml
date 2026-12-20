@@ -386,7 +386,7 @@
                     <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="0,8,0,0" />
 
                     <TextBlock Text="网络连通性" FontWeight="SemiBold" FontSize="12" />
-                    <Grid ColumnDefinitions="60,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="4" ColumnSpacing="8">
+                    <Grid ColumnDefinitions="60,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="4" ColumnSpacing="8">
                         <TextBlock Text="节点 ID" FontSize="12" Opacity="0.6" VerticalAlignment="Center" />
                         <Grid Grid.Column="1" ColumnDefinitions="*,Auto">
                             <SelectableTextBlock Text="{Binding NodeIdText}" FontSize="11"
@@ -402,6 +402,10 @@
 
                         <TextBlock Grid.Row="2" Text="结论" FontSize="12" Opacity="0.6" />
                         <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding NetworkSummary}" FontSize="12"
+                                   Opacity="0.75" TextWrapping="Wrap" />
+
+                        <TextBlock Grid.Row="3" Text="IPv6" FontSize="12" Opacity="0.6" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Ipv6Summary}" FontSize="12"
                                    Opacity="0.75" TextWrapping="Wrap" />
                     </Grid>
 

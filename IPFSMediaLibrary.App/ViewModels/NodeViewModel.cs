@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
 using Avalonia.Threading;
@@ -1390,6 +1391,9 @@ public partial class NodeViewModel : PageViewModelBase
     private string networkSummary = string.Empty;
 
     [ObservableProperty]
+    private string ipv6Summary = "尚未查询";
+
+    [ObservableProperty]
     private bool isRefreshingStatus;
 
     [ObservableProperty]
@@ -1591,21 +1595,32 @@ public partial class NodeViewModel : PageViewModelBase
                 NodeIdText = "（节点未返回 ID）";
                 PeerSummary = string.Empty;
                 NetworkSummary = "无法读取节点信息，请检查节点是否运行。";
+                Ipv6Summary = "无法读取节点信息（节点可能未运行）。";
                 return;
             }
 
             NodeIdText = info.Id;
-            var hasPublic = info.Addresses.Any(IsPublicMultiaddr);
+            var (hasPublicV4, hasPublicV6, hasAnyV6) = ClassifyNodeAddresses(info.Addresses);
+            //仅内置节点在跑时读取本机网卡；外部节点位于其他主机，本机网卡状态不代表节点
+            var isLocalNode = node.State == IpfsNodeState.RunningManaged;
+            var localV6 = isLocalNode
+                ? GetLocalPublicIPv6Addresses()
+                : new List<IPAddress>();
+            Ipv6Summary = DescribeIpv6(hasPublicV6, hasAnyV6, isLocalNode, localV6.Count > 0);
 
             var peers = await IPFSHttpAPI.GetSwarmPeersAsync(cts.Token);
             var relayed = peers.Count(p => p.Addr.Contains("/p2p-circuit", StringComparison.OrdinalIgnoreCase));
             var direct = peers.Count - relayed;
             PeerSummary = $"连接 {peers.Count} 个（直连 {direct} / 中继 {relayed}）";
 
-            var lines = new List<string>
+            var publicText = (hasPublicV4, hasPublicV6) switch
             {
-                hasPublic ? "检测到公网地址，其他节点可直接连接。" : "未检测到公网地址，本机可能位于 NAT 后。"
+                (true, true) => "检测到公网 IPv4 与 IPv6 地址，其他节点可直接连接。",
+                (true, false) => "检测到公网 IPv4 地址，其他节点可直接连接。",
+                (false, true) => "检测到公网 IPv6 地址，其他节点可直接连接。",
+                _ => "未检测到公网地址，本机可能位于 NAT 后。"
             };
+            var lines = new List<string> { publicText };
             if (peers.Count == 0)
                 lines.Add("当前无对等连接，可能无法获取或提供内容。");
             else if (relayed > 0)
@@ -1616,26 +1631,89 @@ public partial class NodeViewModel : PageViewModelBase
         {
             PeerSummary = string.Empty;
             NetworkSummary = "查询超时：节点响应过慢或未运行。";
+            Ipv6Summary = "查询超时，无法检测。";
         }
         catch (Exception e)
         {
             AppLog.Error(e, "读取网络连通性失败");
             PeerSummary = string.Empty;
             NetworkSummary = $"查询失败：{e.Message}";
+            Ipv6Summary = $"查询失败，无法检测：{e.Message}";
         }
     }
 
-    static bool IsPublicMultiaddr(string address)
+    /// <summary>统计节点公布的地址：公网 IPv4、公网 IPv6 与是否存在任意 IPv6 地址（排除中继地址）</summary>
+    static (bool HasPublicV4, bool HasPublicV6, bool HasAnyV6) ClassifyNodeAddresses(
+        IReadOnlyList<string> addresses)
     {
-        if (address.Contains("/p2p-circuit", StringComparison.OrdinalIgnoreCase)) return false;
-
-        var parts = address.Split('/');
-        for (var i = 0; i + 1 < parts.Length; i++)
+        var hasPublicV4 = false;
+        var hasPublicV6 = false;
+        var hasAnyV6 = false;
+        foreach (var address in addresses)
         {
-            if (parts[i] is "ip4" or "ip6")
-                return !IsPrivateAddress(parts[i + 1]);
+            if (address.Contains("/p2p-circuit", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var parts = address.Split('/');
+            for (var i = 0; i + 1 < parts.Length; i++)
+            {
+                if (parts[i] is not ("ip4" or "ip6")) continue;
+                var isV6 = parts[i] == "ip6";
+                if (isV6) hasAnyV6 = true;
+                if (IsPrivateAddress(parts[i + 1])) break;
+                if (isV6) hasPublicV6 = true;
+                else hasPublicV4 = true;
+                break;
+            }
         }
-        return false;
+        return (hasPublicV4, hasPublicV6, hasAnyV6);
+    }
+
+    /// <summary>读取本机网卡上的公网 IPv6 地址（仅 2000::/3 全局单播），用于判断系统与宽带是否提供 IPv6</summary>
+    static List<IPAddress> GetLocalPublicIPv6Addresses()
+    {
+        var result = new List<IPAddress>();
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+
+                IPInterfaceProperties properties;
+                try { properties = nic.GetIPProperties(); }
+                catch { continue; }
+
+                foreach (var unicast in properties.UnicastAddresses)
+                {
+                    var ip = unicast.Address;
+                    if (ip.AddressFamily != AddressFamily.InterNetworkV6) continue;
+                    if (IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal ||
+                        ip.IsIPv6Teredo || ip.IsIPv6Multicast) continue;
+                    var b = ip.GetAddressBytes();
+                    //只统计 2000::/3 全局单播地址，跳过 ULA（fc00::/7）等
+                    if ((b[0] & 0xE0) != 0x20) continue;
+                    if (!result.Any(item => item.Equals(ip))) result.Add(ip);
+                }
+            }
+        }
+        catch
+        {
+            //网卡信息读取失败不影响连通性展示，按未检测到 IPv6 处理
+        }
+        return result;
+    }
+
+    static string DescribeIpv6(bool hasPublicV6, bool hasAnyV6, bool isLocalNode, bool localHasPublicV6)
+    {
+        if (hasPublicV6)
+            return "可用：节点已公布公网 IPv6 地址；若外部仍无法直连，请检查路由器 IPv6 防火墙是否放行 4001 TCP/UDP。";
+        if (!isLocalNode)
+            return "未检测到公网 IPv6（节点位于外部主机，请在节点所在机器检查 IPv6 设置）。";
+        if (!localHasPublicV6)
+            return "未检测到公网 IPv6：可能宽带或路由器未开启 IPv6，或系统禁用了 IPv6。";
+        if (hasAnyV6)
+            return "本机有公网 IPv6，但节点未公布公网 IPv6 地址：请检查 Windows 防火墙是否放行 4001，以及路由器是否拦截 IPv6 入站。";
+        return "本机有公网 IPv6，但节点未监听 IPv6：请确认仓库 config 的 Addresses.Swarm 包含 /ip6/ 监听项并重启节点。";
     }
 
     static bool IsPrivateAddress(string value)
