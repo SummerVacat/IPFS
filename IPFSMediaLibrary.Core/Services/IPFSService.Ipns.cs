@@ -70,6 +70,7 @@ public partial class IPFSService
         {
             Schema = DatabaseManifest.CurrentSchema,
             Name = Library.Name,
+            Author = AppConfig.AuthorName,
             Database = DatabaseManifest.DatabaseFileName,
             PublishedAt = DateTimeOffset.Now.ToString("O"),
             Sha256 = DatabaseManifest.ComputeSha256(snapshotPath)

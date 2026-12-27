@@ -100,6 +100,10 @@
                                                        VerticalAlignment="Center" />
                                             <TextBlock Text="{Binding LastCheckedAt, TargetNullValue='从未检查'}"
                                                        FontSize="11" Opacity="0.55" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding AuthorLabel}" FontSize="11" Opacity="0.6"
+                                                       MaxWidth="180" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip.Tip="{Binding AuthorLabel}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4"
                                                     HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -177,6 +181,25 @@
                         </ComboBox>
                     </StackPanel>
                     <TextBlock Text="启动后从第一个间隔开始，不会在程序启动时立即检查。" FontSize="12" Opacity="0.6" />
+                </StackPanel>
+            </Border>
+
+            <!-- 分享署名：写入发布 manifest.json 的 author 字段 -->
+            <Border Background="{DynamicResource CardBackgroundBrush}"
+                    BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1"
+                    CornerRadius="6" Padding="12">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="分享署名" FontWeight="SemiBold" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox Text="{Binding AuthorName, Mode=TwoWay}" MaxLength="32"
+                                 PlaceholderText="给自己起个名字（留空则不署名）" />
+                        <Button Grid.Column="1" Content="保存" Classes="primary"
+                                Command="{Binding SaveAuthorNameCommand}" />
+                    </Grid>
+                    <TextBlock FontSize="12" Opacity="0.6" TextWrapping="Wrap"
+                               Text="作者名称会公开写入下次发布的 manifest.json（author 字段），订阅者可在订阅列表与首页左栏看到；留空显示为「未署名」。" />
+                    <TextBlock Text="{Binding AuthorMessage}" FontSize="12" Opacity="0.75"
+                               TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
 

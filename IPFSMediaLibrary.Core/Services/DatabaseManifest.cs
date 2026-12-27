@@ -31,6 +31,9 @@ public sealed class DatabaseManifest
     /// <summary>数据仓库名称</summary>
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>分享者署名；旧版 manifest 没有该字段时为空</summary>
+    public string Author { get; set; } = string.Empty;
+
     /// <summary>发布方应用标识</summary>
     public string App { get; set; } = "IPFSMediaLibrary/1.0";
 

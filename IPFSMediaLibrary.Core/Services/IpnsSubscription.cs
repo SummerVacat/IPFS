@@ -49,6 +49,7 @@ public sealed class IpnsSubscription : INotifyPropertyChanged
     SubscriptionKind kind = SubscriptionKind.Ipns;
     string name = string.Empty;
     string? repositoryName;
+    string? authorName;
     string? alias;
     string? lastCid;
     string? previousCid;
@@ -84,6 +85,19 @@ public sealed class IpnsSubscription : INotifyPropertyChanged
         get => repositoryName;
         set => Set(ref repositoryName, value);
     }
+
+    /// <summary>manifest 中的分享者署名；空表示未署名</summary>
+    public string? AuthorName
+    {
+        get => authorName;
+        set => Set(ref authorName, value);
+    }
+
+    /// <summary>订阅列表显示的作者标签</summary>
+    [JsonIgnore]
+    public string AuthorLabel => string.IsNullOrWhiteSpace(AuthorName)
+        ? "作者：未署名"
+        : $"作者：{AuthorName!.Trim()}";
 
     /// <summary>用户填写的别名；为空表示跟随仓库名</summary>
     public string? Alias
@@ -209,6 +223,8 @@ public sealed class IpnsSubscription : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
         if (propertyName == nameof(PreviousCid))
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasPrevious)));
+        if (propertyName == nameof(AuthorName))
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AuthorLabel)));
         if (propertyName == nameof(Status))
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsFailed)));

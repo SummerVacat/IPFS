@@ -218,6 +218,7 @@ public sealed class SubscriptionService : IDisposable
                 sub.LastMessage = null;
                 sub.LastCheckedAt = NowText();
                 sub.RepositoryName = probe.Manifest?.Name ?? sub.RepositoryName;
+                sub.AuthorName = probe.Manifest?.Author ?? sub.AuthorName;
                 RefreshNames();
                 Persist();
                 log($"[{sub.Name}]已是最新版本。");
@@ -233,6 +234,7 @@ public sealed class SubscriptionService : IDisposable
             sub.LastCid = cid;
             sub.Schema = probe.Manifest?.Schema ?? sub.Schema;
             sub.RepositoryName = probe.Manifest?.Name ?? sub.RepositoryName;
+            sub.AuthorName = probe.Manifest?.Author ?? sub.AuthorName;
             RefreshNames();
             sub.Status = IpnsSubscription.StatusSuccess;
             sub.LastMessage = null;
@@ -628,6 +630,7 @@ public sealed class SubscriptionService : IDisposable
                 return await Fail($"远端数据版本 {probe.Manifest.Schema} 不受支持（当前支持 {SupportedSchema}）。");
 
             sub.RepositoryName = probe.Manifest?.Name;
+            sub.AuthorName = probe.Manifest?.Author;
             sub.Schema = probe.Manifest?.Schema ?? SupportedSchema;
 
             var message = await DownloadVersionAsync(sub, cid, probe.Manifest, probe.IsFolder, progress);

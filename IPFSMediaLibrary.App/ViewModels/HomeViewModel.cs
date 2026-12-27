@@ -1263,10 +1263,10 @@ public partial class HomeViewModel : PageViewModelBase
         }
     }
 
-    /// <summary>订阅显示名或解析状态变化时同步左栏与当前空状态</summary>
+    /// <summary>订阅显示名、作者或解析状态变化时同步左栏与当前空状态</summary>
     void OnSubscriptionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(IpnsSubscription.Name))
+        if (e.PropertyName is nameof(IpnsSubscription.Name) or nameof(IpnsSubscription.AuthorName))
         {
             Dispatcher.UIThread.Post(RebuildSources);
             return;
@@ -1456,7 +1456,10 @@ public partial class HomeViewModel : PageViewModelBase
             return;
         }
 
-        var text = $"本地库：{library.Name}\nIPNS：/ipns/{keyId}";
+        var text = $"本地库：{library.Name}";
+        if (!string.IsNullOrWhiteSpace(AppConfig.AuthorName))
+            text += $"\n作者：{AppConfig.AuthorName}";
+        text += $"\nIPNS：/ipns/{keyId}";
         if (!string.IsNullOrWhiteSpace(library.LastPublishedCid))
             text += $"\n最近发布 CID：{library.LastPublishedCid}";
         await Dialogs.CopyToClipboardAsync(text);

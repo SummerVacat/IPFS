@@ -17,4 +17,17 @@ public sealed record AlbumSource(string Name, LocalLibrary? Library, IpnsSubscri
 
     /// <summary>是否为可跟随更新的 IPNS 订阅</summary>
     public bool IsRemoteIpns => !IsLocal && !IsSnapshot;
+
+    /// <summary>远程订阅的作者署名；本地库或未署名为空</summary>
+    public string AuthorText => Subscription != null && !string.IsNullOrWhiteSpace(Subscription.AuthorName)
+        ? $"作者：{Subscription.AuthorName.Trim()}"
+        : string.Empty;
+
+    /// <summary>是否显示作者行</summary>
+    public bool HasAuthor => !string.IsNullOrEmpty(AuthorText);
+
+    /// <summary>左栏悬停提示：远程订阅附带作者信息</summary>
+    public string ToolTipText => IsLocal
+        ? Name
+        : string.IsNullOrEmpty(AuthorText) ? $"{Name}（未署名）" : $"{Name} · {AuthorText}";
 }

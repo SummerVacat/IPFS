@@ -78,6 +78,13 @@ public partial class SettingsViewModel : PageViewModelBase
     [ObservableProperty]
     private string saveMessage = string.Empty;
 
+    /// <summary>分享署名：写入发布 manifest.json 的 author 字段，留空表示不署名</summary>
+    [ObservableProperty]
+    private string authorName = string.Empty;
+
+    [ObservableProperty]
+    private string authorMessage = string.Empty;
+
     /// <summary>内置节点模式下 API/网关由仓库 config 提供，输入框禁用</summary>
     public bool IsApiEditable => !AppConfig.IsEndpointFromRepository;
 
@@ -218,6 +225,7 @@ public partial class SettingsViewModel : PageViewModelBase
         apiBaseUrl = AppConfig.ApiBaseUrl;
         gatewayBaseUrl = AppConfig.GatewayBaseUrl;
         rootFolderName = AppConfig.RootFolderName;
+        authorName = AppConfig.AuthorName;
         autoUpdateEnabled = AppConfig.AutoUpdateEnabled;
         selectedAutoUpdateOption = AutoUpdateOptions.FirstOrDefault(
             option => option.Minutes == AppConfig.AutoUpdateIntervalMinutes) ?? AutoUpdateOptions[2];
@@ -871,6 +879,25 @@ public partial class SettingsViewModel : PageViewModelBase
         Log.Append(SaveMessage);
     }
 
+    /// <summary>校验并保存分享署名；下次发布时写入 manifest.json</summary>
+    [RelayCommand]
+    void SaveAuthorName()
+    {
+        var error = AppConfig.TrySaveAuthorName(AuthorName);
+        if (error != null)
+        {
+            AuthorMessage = error;
+            Log.Append(error);
+            return;
+        }
+
+        AuthorName = AppConfig.AuthorName;
+        AuthorMessage = string.IsNullOrEmpty(AppConfig.AuthorName)
+            ? "已清空分享署名，下次发布时生效。"
+            : $"分享署名已保存为「{AppConfig.AuthorName}」，下次发布时生效。";
+        Log.Append(AuthorMessage);
+    }
+
     /// <summary>恢复默认配置并同步到界面（本地库涉及磁盘数据，不在重置范围内）</summary>
     [RelayCommand]
     void ResetDefaults()
@@ -879,6 +906,8 @@ public partial class SettingsViewModel : PageViewModelBase
         ApiBaseUrl = AppConfig.ApiBaseUrl;
         GatewayBaseUrl = AppConfig.GatewayBaseUrl;
         RootFolderName = AppConfig.RootFolderName;
+        AuthorName = AppConfig.AuthorName;
+        AuthorMessage = string.Empty;
         RefreshBackupStatus();
 
         //订阅已清空：同步界面集合，首页左栏会随之刷新

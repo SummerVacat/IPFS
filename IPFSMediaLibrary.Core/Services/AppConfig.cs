@@ -16,6 +16,8 @@ public static class AppConfig
     public const string DefaultRepositoryName = "我的文件库";
     public const string DefaultPublishKeyName = "self";
     public const int DefaultAutoUpdateIntervalMinutes = 60;
+    /// <summary>分享署名最大长度</summary>
+    public const int AuthorNameMaxLength = 32;
     /// <summary>默认备份目录名：程序目录下的 Backup</summary>
     public const string DefaultBackupFolderName = "Backup";
     /// <summary>允许的定时更新间隔（分钟）</summary>
@@ -95,6 +97,9 @@ public static class AppConfig
 
     /// <summary>首页筛选栏是否展开（界面偏好，默认展开）</summary>
     public static bool FilterBarExpanded { get; private set; } = true;
+
+    /// <summary>分享署名：写入发布 manifest.json 的 author 字段，空表示不署名</summary>
+    public static string AuthorName { get; private set; } = string.Empty;
 
     /// <summary>老配置中的数据仓库名称：仅用于迁移时命名首个本地库</summary>
     public static string LegacyRepositoryName { get; private set; } = DefaultRepositoryName;
@@ -221,6 +226,24 @@ public static class AppConfig
         Persist();
     }
 
+    /// <summary>校验并保存分享署名：去除首尾空白，允许为空，最多 32 字且不允许换行</summary>
+    /// <returns>成功返回 null，失败返回可直接展示的错误信息</returns>
+    public static string? TrySaveAuthorName(string? value)
+    {
+        var text = value?.Trim() ?? string.Empty;
+        if (text.Length > AuthorNameMaxLength)
+            return $"作者名称不能超过 {AuthorNameMaxLength} 个字符。";
+        if (text.Any(char.IsControl))
+            return "作者名称不能包含换行或控制字符。";
+        if (string.Equals(text, AuthorName, StringComparison.Ordinal)) return null;
+
+        var previous = AuthorName;
+        AuthorName = text;
+        if (Persist()) return null;
+        AuthorName = previous;
+        return "保存失败：无法写入配置文件。";
+    }
+
     /// <summary>读取配置文件；文件不存在或内容损坏时保持默认值</summary>
     public static void Load()
     {
@@ -243,6 +266,7 @@ public static class AppConfig
             IsDarkMode = data.IsDarkMode ?? false;
             ContinuousPlayback = data.ContinuousPlayback ?? true;
             FilterBarExpanded = data.FilterBarExpanded ?? true;
+            AuthorName = data.AuthorName?.Trim() ?? string.Empty;
             LegacyRepositoryName = string.IsNullOrWhiteSpace(data.RepositoryName)
                 ? DefaultRepositoryName
                 : data.RepositoryName!.Trim();
@@ -297,6 +321,7 @@ public static class AppConfig
         DownloadFolderName = string.Empty;
         UploadFolderName = string.Empty;
         ContinuousPlayback = true;
+        AuthorName = string.Empty;
         //内置模式下有效地址来自仓库 config，重置设置页不应覆盖它
         if (!IsEndpointFromRepository) ResetEffectiveEndpointsToSettings();
 
@@ -428,7 +453,8 @@ public static class AppConfig
                     DownloadFolder = string.IsNullOrWhiteSpace(DownloadFolderName) ? null : DownloadFolderName,
                     UploadFolder = string.IsNullOrWhiteSpace(UploadFolderName) ? null : UploadFolderName,
                     ContinuousPlayback = ContinuousPlayback,
-                    FilterBarExpanded = FilterBarExpanded
+                    FilterBarExpanded = FilterBarExpanded,
+                    AuthorName = AuthorName
                 };
                 //临时文件 + 原子替换，避免并发写入或中途失败留下损坏的 settings.json
                 var tempPath = ConfigFilePath + ".tmp";
@@ -543,4 +569,7 @@ public sealed class AppSettingsData
 
     /// <summary>首页筛选栏展开状态；空（老配置）表示默认展开</summary>
     public bool? FilterBarExpanded { get; set; }
+
+    /// <summary>分享署名；空表示不署名</summary>
+    public string? AuthorName { get; set; }
 }
